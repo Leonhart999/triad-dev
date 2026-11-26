@@ -145,11 +145,13 @@ contains '/other logs/codex-resume-' stdout
 touch "$workdir/untracked"
 worker --deep --review "$workdir" 'Check totals.' >stdout 2>stderr
 line 'model_reasoning_effort="xhigh"' "$RECORD/argv"
-line 'sandbox_mode="read-only"' "$RECORD/argv"
+line 'read-only' "$RECORD/argv"
 line 'gpt-6.2-sol' "$RECORD/argv"
-line '--base' "$RECORD/argv"
-line main "$RECORD/argv"
-contains '--uncommitted' stderr
+# codex exec review rejects a custom prompt with --base/--commit/--uncommitted; never use it.
+if grep -Fxq review "$RECORD/argv"; then fail 'review must not use the codex exec review subcommand'; fi
+if grep -Fxq workspace-write "$RECORD/argv"; then fail 'review ran with write access'; fi
+contains 'relative to `main`' "$RECORD/stdin"
+contains 'Do not modify any file' "$RECORD/stdin"
 contains '[BLOCKER]' "$RECORD/stdin"
 contains 'VERDICT: BLOCK' "$RECORD/stdin"
 line 'Check totals.' "$RECORD/stdin"
@@ -161,10 +163,10 @@ line 'model_reasoning_effort="xhigh"' "$RECORD/argv"
   git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
 )
 worker --review "$workdir" </dev/null >stdout 2>stderr
-line trunk "$RECORD/argv"
+contains 'relative to `origin/trunk`' "$RECORD/stdin"
 line 'model_reasoning_effort="high"' "$RECORD/argv"
 worker --effort low --model custom --deep --uncommitted --review "$workdir" </dev/null >stdout
-line '--uncommitted' "$RECORD/argv"
+contains 'Review only uncommitted work' "$RECORD/stdin"
 line 'model_reasoning_effort="low"' "$RECORD/argv"
 line custom "$RECORD/argv"
 
@@ -187,9 +189,10 @@ STUB_EXIT=19 worker "$workdir" task >stdout || code=$?
 line 'exit_code: 19' stdout
 line 'dirty: yes' stdout
 rm -- "$RECORD/argv"
-worker --dry-run --review --commit abc123 "$workdir" </dev/null >stdout 2>stderr
-line '--commit' stdout
-line abc123 stdout
+reject 'unknown commit' worker --review --commit abc123 "$workdir"
+reject 'unknown base' worker --review --base no-such-branch "$workdir"
+worker --dry-run --review --commit "$(cd "$workdir" && git rev-parse HEAD)" "$workdir" </dev/null >stdout 2>stderr
+line 'read-only' stdout
 contains 'prompt_length: ' stdout
 [[ ! -e $RECORD/argv ]] || fail 'dry run executed Codex'
 

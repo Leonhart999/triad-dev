@@ -85,26 +85,42 @@ if $review; then
   model=${model:-${TRIAD_CODEX_REVIEW_MODEL:-gpt-6.2-sol}}
   if $deep; then effort=${effort:-${TRIAD_CODEX_REVIEW_DEEP_EFFORT:-xhigh}}; fi
   effort=${effort:-high}
+  [[ $base_commit != none ]] || triad_error '--review needs a git repository with at least one commit'
   if [[ -z $scope ]]; then
+    # Compare against the remote default branch (e.g. origin/main) when one is known.
     if branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); then
-      branch=${branch#origin/}
+      :
     elif git show-ref --verify --quiet refs/heads/main; then
       branch=main
     else
       branch=master
     fi
     triad_require_value --base "$branch"
+    scope=--base
     scope_args=(--base "$branch")
   fi
-  if [[ $scope != --uncommitted && $dirty == yes ]]; then
-    echo 'Uncommitted changes may not be covered. Use --uncommitted to review them.' >&2
-  fi
-  review_prompt='Give a strict but pragmatic review. Report only issues with a concrete trigger path.
+  # `codex exec review` refuses a custom prompt together with --base/--commit/--uncommitted
+  # (codex-cli 0.171), so the scope is spelled out in the prompt of a read-only `codex exec`.
+  case $scope in
+    --base)
+      ref=${scope_args[1]}
+      git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || triad_error "unknown base: $ref"
+      merge_base=$(git merge-base "$ref" HEAD) || triad_error "no merge base between $ref and HEAD"
+      scope_text="Review every change on the current branch relative to \`$ref\` (merge base $merge_base): committed and uncommitted changes (\`git diff $merge_base\`) and untracked files (\`git status --porcelain\`)." ;;
+    --commit)
+      ref=${scope_args[1]}
+      git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || triad_error "unknown commit: $ref"
+      scope_text="Review only the changes introduced by commit \`$ref\` (\`git show $ref\`)." ;;
+    --uncommitted)
+      scope_text='Review only uncommitted work: staged and unstaged changes (`git diff HEAD`) and untracked files (`git status --porcelain`).' ;;
+  esac
+  review_prompt="You are reviewing code. Do not modify any file. $scope_text
+Give a strict but pragmatic review. Report only issues with a concrete trigger path.
 [BLOCKER] covers wrong numbers, data loss, privilege escalation, wrong external messages, or a release incident. Give the exact triggering input or state for each blocker.
 [SUGGESTION] covers non-blocking improvements. Suggestions never block release.
-End with exactly one verdict line: VERDICT: PASS if there are no blockers, or VERDICT: BLOCK if there are blockers.'
+End with exactly one verdict line: VERDICT: PASS if there are no blockers, or VERDICT: BLOCK if there are blockers."
   task=$review_prompt${task:+$'\n\nAdditional instructions:\n'$task}
-  args=(exec review "${scope_args[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'sandbox_mode="read-only"')
+  args=(exec -C "$(triad_native_path "$PWD")" -m "$model" -c "model_reasoning_effort=\"$effort\"" -s read-only)
 else
   model=${model:-${TRIAD_CODEX_WORKER_MODEL:-gpt-6.2-astra}}
   effort=${effort:-${TRIAD_CODEX_WORKER_EFFORT:-xhigh}}
