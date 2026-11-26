@@ -59,7 +59,7 @@ ROLE_PROMPTS_ZH = {
 }
 MODELS = {"gemini": "gemini-4-neon", "claude": "claude-opus-5-5"}
 SENSITIVE = (
-    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
+    ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
     "id_ecdsa*", "*credential*", "*secret*", "settings.json", "settings.local.json",
     "config.toml", "auth.json", ".npmrc", ".pypirc", ".netrc",
 )
@@ -149,6 +149,18 @@ def endpoint(base, api):
         raise ValueError("API format must be messages or chat")
     display = urlunsplit((url.scheme, url.netloc, path, "", ""))
     return urlunsplit((url.scheme, url.netloc, path, url.query, "")), display
+
+
+def is_loopback(url):
+    return urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def send(request, timeout):
+    if is_loopback(request.full_url):
+        # Never route a loopback request (and its key) through an http_proxy from the environment.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def directory_listing(root):
@@ -322,7 +334,7 @@ def main(argv=None):
     prompt = f"{context}\n\n### Task\n{task}" if context else task
     try:
         request = make_request(url, api, key, model, args.role, prompt, args.max_tokens, lang)
-        with urllib.request.urlopen(request, timeout=args.timeout) as response:
+        with send(request, args.timeout) as response:
             text, truncated = response_text(json.load(response), api)
     except urllib.error.HTTPError as exc:
         with exc:

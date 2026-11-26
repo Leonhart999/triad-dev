@@ -257,6 +257,21 @@ env_key = "RELAY_TOKEN"
         self.assertEqual(self.body()["messages"][-1]["content"], "--leading dash")
 
 
+    def test_envrc_refused(self):
+        (self.wd / ".envrc").write_text("export KEY=1")
+        self.assertEqual(self.call("--workdir", str(self.wd), "--files", ".envrc"), 2)
+        self.assertIn("sensitive file refused", self.err)
+
+    def test_loopback_bypasses_proxy(self):
+        os.environ.update(TRIAD_BASE_URL="http://127.0.0.1:9", http_proxy="http://proxy.invalid:3128")
+        with patch("urllib.request.build_opener") as build:
+            build.return_value.open.return_value = io.BytesIO(json.dumps(CHAT).encode())
+            self.assertEqual(self.call(), 0)
+        handler = build.call_args.args[0]
+        self.assertIsInstance(handler, urllib.request.ProxyHandler)
+        self.assertEqual(handler.proxies, {})
+        self.send.assert_not_called()
+
     def test_truncated_before_text(self):
         reply = {"content": [], "stop_reason": "max_tokens"}
         os.environ["TRIAD_CLAUDE_API"] = "messages"

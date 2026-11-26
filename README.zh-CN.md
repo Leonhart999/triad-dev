@@ -54,7 +54,7 @@ bash ~/.claude/skills/triad-dev/scripts/doctor.sh --ping   # 配好下面的接�
 
 ## 配置
 
-`ask.sh` 为每个供应商（`<P>` 为 `CLAUDE` 或 `GEMINI`）按下表顺序查找**地址和密钥**，取第一个两项都齐全的来源，不会混用不同来源的地址和密钥。
+`ask.sh` 为每个供应商（`<P>` 为 `CLAUDE` 或 `GEMINI`）按下表顺序查找**地址和密钥**，取第一个两项都齐全的来源，不会混用不同来源的地址和密钥。第 1、2 行如果只设置了其中一个变量，会直接报错并指出缺的是哪个，不会跳到下一行。
 
 | 顺序 | 来源 | 默认请求格式 |
 |---|---|---|
@@ -108,7 +108,7 @@ export TRIAD_API_KEY=...
 | `scripts/codex-worker.sh` | 三种模式：Codex 开发（`workspace-write`）；`--resume <session_id>` 在同一会话里追加修改；`--review [--base B\|--commit SHA\|--uncommitted] [--deep]` 做只读审查。会打印 `base_commit`、`session_id` 和最终回复文件路径。 |
 | `scripts/doctor.sh` | 启动前自检。加 `--ping` 会给每个模型发一条最小请求。 |
 
-退出码：`0` 正常，`1` 请求或模型出错，`2` 用法或配置错误，`3` 回答被截断。
+`ask.sh`/`relay-ask.py` 的退出码：`0` 正常，`1` 请求或模型出错，`2` 用法或配置错误，`3` 回答被截断。`codex-worker.sh` 用法错误时返回 `2`，其余情况原样返回 Codex 的退出码。`doctor.sh` 有任何一项检查失败时返回 `1`。
 
 ## 测试
 

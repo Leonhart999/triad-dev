@@ -54,7 +54,7 @@ Then start a session and type `/triad-dev`, or describe a feature and say you wa
 
 ## Configuration
 
-`ask.sh` resolves a **base URL + key pair** for each provider (`<P>` is `CLAUDE` or `GEMINI`) from the first source that has both values. It never pairs a URL from one source with a key from another.
+`ask.sh` resolves a **base URL + key pair** for each provider (`<P>` is `CLAUDE` or `GEMINI`) from the first source that has both values. It never pairs a URL from one source with a key from another. If only one variable of a pair in rows 1–2 is set, it stops with an error naming the missing one instead of falling through to the next row.
 
 | Order | Source | API format default |
 |---|---|---|
@@ -108,7 +108,7 @@ Cost: one feature typically means two plan calls, one copy review, one or more C
 | `scripts/codex-worker.sh` | Codex worker (`workspace-write`), `--resume <session_id>` for follow-ups, `--review [--base B\|--commit SHA\|--uncommitted] [--deep]` for read-only review. It prints `base_commit`, `session_id` and the path of the last message. |
 | `scripts/doctor.sh` | Preflight checks. Add `--ping` to send a tiny request to each model. |
 
-Exit codes: `0` ok, `1` request/model error, `2` usage or config error, `3` answer truncated.
+Exit codes of `ask.sh`/`relay-ask.py`: `0` ok, `1` request/model error, `2` usage or config error, `3` answer truncated. `codex-worker.sh` exits `2` on usage errors and otherwise passes through Codex's own exit code. `doctor.sh` exits `1` if any check fails.
 
 ## Tests
 

@@ -240,4 +240,26 @@ line 'ok ping gemini' stdout
 if grep -Fq dummy-test-key stdout; then fail 'doctor printed a credential'; fi
 if TRIAD_CLAUDE_API_KEY='' doctor </dev/null >stdout; then fail 'doctor accepted a broken relay'; fi
 contains 'FAIL relay-ask: missing TRIAD_CLAUDE_API_KEY' stdout
+# Guard: an existing -o target survives a failed run and is replaced only after success.
+printf 'keep me\n' > keep.md
+code=0
+STUB_EXIT=5 worker -o keep.md "$workdir" task >stdout || code=$?
+[[ $code == 5 ]] || fail "expected exit 5, got $code"
+line 'keep me' keep.md
+worker -o keep.md "$workdir" task >stdout
+line 'stub last message' keep.md
+# Guard: options placed after <workdir> are rejected instead of becoming the task.
+reject 'options must come before <workdir>' worker "$workdir" --review
+reject 'options must come before <workdir>' ask "$workdir" --dry-run
+# Guard: a relative PATH entry for codex is made absolute before the worker changes directory.
+(
+  cd "$fixture"
+  unset CODEX_BIN
+  mkdir -p relbin
+  cp "$fixture/bin/stub codex" relbin/codex
+  PATH="relbin:$PATH"
+  hash -r
+  resolved=$(triad_find_codex)
+  [[ $resolved == "$fixture/relbin/codex" ]] || fail "relative codex path not made absolute: $resolved"
+)
 echo 'Shell integration tests passed (discovery, worker, resume, review, ask, doctor).'

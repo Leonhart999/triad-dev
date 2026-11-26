@@ -56,6 +56,9 @@ if $frontend && $gemini; then
 fi
 (($#)) || triad_error 'missing workdir'
 (($# <= 2)) || triad_error 'pass the task as one quoted argument or via stdin'
+if (($# == 2)); then
+  triad_reject_flag_task "$2" --gemini --claude --plan --copy --frontend --role --model --lang --files     --max-tokens --timeout --allow-sensitive --dry-run -h --help
+fi
 workdir=$(triad_native_path "$1")
 shift
 python_cmd=$(triad_find_python)

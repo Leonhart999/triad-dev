@@ -24,7 +24,8 @@ Rules for calling them:
 - **Pass long text on stdin with a quoted heredoc** (`<<'EOF'`). Never paste a plan or a dispatch sheet into a double-quoted argument: bash would run backticks and `$(...)` inside it.
 - **Run Codex calls in the background.** A worker run at high effort takes well over the Bash tool's 120 s default. `codex-worker.sh` prints the path of a `last_message` file; read the result there and keep the raw event log out of the conversation.
 - **`ask.sh` prints the answer on stdout.** A call can take several minutes, so give it a 600 s timeout or run it in the background and read its output when it finishes.
-- **Exit codes:** `0` ok, `1` request/model error, `2` usage or config error, `3` answer truncated. Never treat an empty or failed answer as "no objections".
+- **Exit codes.** `ask.sh`: `0` ok, `1` request/model error, `2` usage or config error, `3` answer truncated. `codex-worker.sh`: `2` usage error, otherwise Codex's own exit code (also shown as `exit_code:`). Never treat an empty or failed answer as "no objections".
+- **Options go before `<workdir>`.** Both scripts reject a known option in the task position. To send text that looks like an option, pipe it via stdin.
 
 ```bash
 # Gemini: independent plan (default role)

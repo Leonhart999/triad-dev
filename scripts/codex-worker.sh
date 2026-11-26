@@ -53,6 +53,9 @@ if [[ -n $scope ]] && ! $review; then triad_error 'review scope requires --revie
 (($#)) || triad_error 'missing workdir'
 (($# <= 2)) || triad_error 'pass the task as one quoted argument or via stdin'
 [[ -d $1 ]] || triad_error "workdir does not exist or is not a directory: $1"
+if (($# == 2)); then
+  triad_reject_flag_task "$2" --resume --review --deep --base --commit --uncommitted --model --effort     --log-dir -o --output-last-message --allow-non-git --dry-run -h --help
+fi
 
 # Interpret caller-supplied paths before changing directory for Codex.
 codex=$(triad_find_codex)
@@ -106,13 +109,13 @@ if $review; then
       ref=${scope_args[1]}
       git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || triad_error "unknown base: $ref"
       merge_base=$(git merge-base "$ref" HEAD) || triad_error "no merge base between $ref and HEAD"
-      scope_text="Review every change on the current branch relative to \`$ref\` (merge base $merge_base): committed and uncommitted changes (\`git diff $merge_base\`) and untracked files (\`git status --porcelain\`)." ;;
+      scope_text="Review every change on the current branch relative to \`$ref\` (merge base $merge_base): committed changes (\`git diff $merge_base HEAD\`), staged changes (\`git diff --cached\`), unstaged changes (\`git diff\`) and untracked files (\`git ls-files --others --exclude-standard\`)." ;;
     --commit)
       ref=${scope_args[1]}
       git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || triad_error "unknown commit: $ref"
       scope_text="Review only the changes introduced by commit \`$ref\` (\`git show $ref\`)." ;;
     --uncommitted)
-      scope_text='Review only uncommitted work: staged and unstaged changes (`git diff HEAD`) and untracked files (`git status --porcelain`).' ;;
+      scope_text='Review only uncommitted work: staged changes (`git diff --cached`), unstaged changes (`git diff`) and untracked files (`git ls-files --others --exclude-standard`).' ;;
   esac
   review_prompt="You are reviewing code. Do not modify any file. $scope_text
 Give a strict but pragmatic review. Report only issues with a concrete trigger path.
@@ -137,8 +140,10 @@ triad_require_value --model "$model"
 if $allow_non_git; then args+=(--skip-git-repo-check); fi
 stem=$log_dir/codex-$mode-$(date +%Y%m%d-%H%M%S)-$$
 log=$stem.jsonl
-output=${output:-$stem-last.md}
-args+=(--json -o "$(triad_native_path "$output")" -)
+# Codex always writes to a fresh file; an explicit -o target is replaced only after a
+# successful run, so a failed or aborted run never clobbers or stale-reports it.
+answer=$stem-last.md
+args+=(--json -o "$(triad_native_path "$answer")" -)
 if $dry_run; then
   printf '%s\n' "$codex" "${args[@]}"
   printf 'prompt_length: %d\n' "${#task}"
@@ -146,17 +151,21 @@ if $dry_run; then
 fi
 
 umask 077
-mkdir -p -- "$log_dir" "$(dirname -- "$output")"
-# An unsuccessful run must never report an old answer from an explicit -o path.
-: > "$output"
+mkdir -p -- "$log_dir"
+if [[ -n $output ]]; then mkdir -p -- "$(dirname -- "$output")"; fi
 if ! $review; then printf 'base_commit: %s\ndirty: %s\n' "$base_commit" "$dirty"; fi
 set +e
 printf '%s' "$task" | "$codex" "${args[@]}" > "$log"
 code=${PIPESTATUS[1]}
 set -e
+last=$answer
+if [[ -n $output && $code == 0 && -s $answer ]]; then
+  cp -- "$answer" "$output"
+  last=$output
+fi
 session_id=$(grep -m 1 -E '"type"[[:space:]]*:[[:space:]]*"thread\.started"' "$log" |
   sed -nE 's/.*"thread_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' || :)
 printf 'session_id: %s\nlog: %s\nlast_message: %s\nexit_code: %s\n----- last message -----\n' \
-  "${session_id:-unknown}" "$(triad_native_path "$log")" "$(triad_native_path "$output")" "$code"
-if [[ -f $output ]]; then cat -- "$output"; fi
+  "${session_id:-unknown}" "$(triad_native_path "$log")" "$(triad_native_path "$last")" "$code"
+if [[ -f $answer ]]; then cat -- "$answer"; fi
 exit "$code"

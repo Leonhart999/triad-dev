@@ -14,6 +14,18 @@ triad_require_value() {
   case ${2-} in ''|-*) triad_error "missing value for $1" ;; esac
 }
 
+# A recognised option in the task position means the caller put it after <workdir>;
+# running anyway would silently drop it (e.g. a review running as a writable worker).
+triad_reject_flag_task() {
+  local task=$1 flag
+  shift
+  for flag in "$@"; do
+    if [[ $task == "$flag" ]]; then
+      triad_error "options must come before <workdir> (got '$task' as the task); to send it as task text, pipe it via stdin"
+    fi
+  done
+}
+
 triad_native_path() {
   if command -v cygpath >/dev/null 2>&1; then
     cygpath -m -- "$1"
@@ -57,7 +69,14 @@ triad_find_codex() {
     esac
     return
   fi
-  if command -v codex; then return; fi
+  if candidate=$(command -v codex); then
+    # A relative PATH entry would resolve differently after the worker changes directory.
+    case $candidate in
+      /*|[a-zA-Z]:*) printf '%s\n' "$candidate" ;;
+      *) printf '%s/%s\n' "$PWD" "$candidate" ;;
+    esac
+    return
+  fi
   if [[ -n ${LOCALAPPDATA:-} ]]; then
     for alias_exe in "$LOCALAPPDATA/Microsoft/WindowsApps/"{chatgpt-desktop.exe,codex-core-command-runner.exe,OpenAI.Codex_2p2nqsd0c76g0/chatgpt-desktop.exe}; do
       [[ -e $alias_exe || -L $alias_exe ]] || continue
