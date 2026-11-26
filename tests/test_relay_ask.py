@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
@@ -271,6 +272,31 @@ env_key = "RELAY_TOKEN"
         self.assertIsInstance(handler, urllib.request.ProxyHandler)
         self.assertEqual(handler.proxies, {})
         self.send.assert_not_called()
+
+    def test_vendor_endpoint_not_used_for_other_provider(self):
+        self.no_shared_env()
+        os.environ.update(ANTHROPIC_BASE_URL="https://api.anthropic.com", ANTHROPIC_API_KEY="k")
+        self.assertEqual(self.call("--provider", "gemini"), 2)
+        self.assertIn("cannot serve gemini", self.err)
+        self.send.assert_not_called()
+        self.assertEqual(self.call("--provider", "claude", response=MESSAGES), 0)
+        os.environ["ANTHROPIC_BASE_URL"] = "https://relay.test"
+        self.assertEqual(self.call("--provider", "gemini", response=MESSAGES), 0)
+
+    def test_credential_store_dirs_refused(self):
+        for rel in (".docker/config.json", ".kube/config", "infra/prod.tfvars"):
+            path = self.wd / rel
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("{}")
+            self.assertEqual(self.call("--workdir", str(self.wd), "--files", rel), 2, rel)
+            self.assertIn("sensitive file refused", self.err)
+
+    def test_dry_run_does_not_wait_for_terminal(self):
+        tty = unittest.mock.MagicMock()
+        tty.isatty.return_value = True
+        with patch.object(sys, "stdin", tty), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(relay.main(["--dry-run"]), 0)
+        tty.buffer.read.assert_not_called()
 
     def test_truncated_before_text(self):
         reply = {"content": [], "stop_reason": "max_tokens"}

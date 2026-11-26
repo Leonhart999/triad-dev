@@ -26,6 +26,23 @@ triad_reject_flag_task() {
   done
 }
 
+# Make relative PATH entries (including an empty one, meaning ".") absolute against the
+# caller's directory, so that changing into a checkout cannot pick up its executables.
+triad_anchor_path() {
+  local entry anchored=''
+  while IFS= read -r -d : entry; do
+    case $entry in
+      /*|[a-zA-Z]:[\\/]*) ;;
+      '') entry=$PWD ;;
+      *) entry=$PWD/$entry ;;
+    esac
+    anchored=${anchored:+$anchored:}$entry
+  done <<EOF
+$PATH:
+EOF
+  PATH=$anchored
+}
+
 triad_native_path() {
   if command -v cygpath >/dev/null 2>&1; then
     cygpath -m -- "$1"

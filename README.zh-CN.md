@@ -54,7 +54,7 @@ bash ~/.claude/skills/triad-dev/scripts/doctor.sh --ping   # 配好下面的接�
 
 ## 配置
 
-`ask.sh` 为每个供应商（`<P>` 为 `CLAUDE` 或 `GEMINI`）按下表顺序查找**地址和密钥**，取第一个两项都齐全的来源，不会混用不同来源的地址和密钥。第 1、2 行如果只设置了其中一个变量，会直接报错并指出缺的是哪个，不会跳到下一行。
+`ask.sh` 为每个供应商（`<P>` 为 `CLAUDE` 或 `GEMINI`）按下表顺序查找**地址和密钥**，取第一个两项都齐全的来源，不会混用不同来源的地址和密钥。第 1、2 行如果只设置了其中一个变量，会直接报错并指出缺的是哪个，不会跳到下一行。第 3、4 行的接口如果服务不了该供应商的模型，就跳过：官方的 `api.anthropic.com` 不会用来调 Gemini，官方 OpenAI 接口两个都不用。中转站和其他地址照常使用。
 
 | 顺序 | 来源 | 默认请求格式 |
 |---|---|---|
@@ -73,7 +73,7 @@ bash ~/.claude/skills/triad-dev/scripts/doctor.sh --ping   # 配好下面的接�
 | `TRIAD_CODEX_REVIEW_MODEL` / `TRIAD_CODEX_REVIEW_DEEP_EFFORT` | Codex 审查用的模型和 `--deep` 强度 | `gpt-6.2-sol` / `xhigh`（普通审查为 `high`） |
 | `TRIAD_PROMPT_LANG` | 内置角色提示词的语言，`en` 或 `zh`（等同 `--lang`）。不论选哪种，回答都跟随任务文本的语言。 | `en` |
 | `TRIAD_MAX_CONTEXT_CHARS` | 发给 Gemini/Claude 的文件上下文总字符上限 | `80000` |
-| `TRIAD_LOG_DIR` | Codex 事件日志和最终回复的存放目录 | `$TMPDIR/triad-dev` |
+| `TRIAD_LOG_DIR` | Codex 事件日志和最终回复的存放目录（每次运行一个私有子目录） | `$TMPDIR/triad-dev-<uid>` |
 | `CODEX_BIN`、`TRIAD_PYTHON` | 手动指定可执行文件 | 自动查找 |
 | `TRIAD_ALLOW_INSECURE_HTTP=1` | 允许用明文 `http://` 连接非本机地址 | 关闭 |
 
@@ -94,7 +94,7 @@ export TRIAD_API_KEY=...
 
 ## 外发数据与费用
 
-- **发给 Gemini/Claude 接口的：** 任务文本、仓库文件列表（最多 200 条），以及用 `--files` 指定的文件。`--files` 只接受工作目录内的路径，并默认拒绝看起来像密钥的文件（`.env*`、私钥、`*credential*`、`settings.json`、`config.toml`、`.git`/`.ssh`/`.aws` 下的任何文件），除非加 `--allow-sensitive`。每个发送的文件都会在 stderr 列出。
+- **发给 Gemini/Claude 接口的：** 任务文本、仓库文件列表（最多 200 条），以及用 `--files` 指定的文件。`--files` 只接受工作目录内的路径，并默认拒绝看起来像密钥的文件（`.env*`、私钥、`*credential*`、`settings.json`、`config.toml`、`*.tfvars`、`.git`/`.ssh`/`.aws`/`.docker`/`.kube`/`.gnupg` 下的任何文件），除非加 `--allow-sensitive`。每个发送的文件都会在 stderr 列出。
 - **发给 Codex 的：** Codex CLI 在该工作目录下正常运行时会发送的内容。
 
 费用方面，做一个功能通常包括两次出方案、一次文案审查、一次或多次高强度的 Codex 开发和最多两次 Codex 审查，明显比单模型会话贵。

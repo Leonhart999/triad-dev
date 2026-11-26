@@ -54,12 +54,15 @@ if [[ -n $scope ]] && ! $review; then triad_error 'review scope requires --revie
 (($# <= 2)) || triad_error 'pass the task as one quoted argument or via stdin'
 [[ -d $1 ]] || triad_error "workdir does not exist or is not a directory: $1"
 if (($# == 2)); then
-  triad_reject_flag_task "$2" --resume --review --deep --base --commit --uncommitted --model --effort     --log-dir -o --output-last-message --allow-non-git --dry-run -h --help
+  triad_reject_flag_task "$2" --resume --review --deep --base --commit --uncommitted --model --effort \
+    --log-dir -o --output-last-message --allow-non-git --dry-run -h --help
 fi
 
 # Interpret caller-supplied paths before changing directory for Codex.
+triad_anchor_path
 codex=$(triad_find_codex)
-log_dir=${log_dir:-${TRIAD_LOG_DIR:-${TMPDIR:-/tmp}/triad-dev}}
+# The default log directory is per user, so another account cannot pre-create it.
+log_dir=${log_dir:-${TRIAD_LOG_DIR:-${TMPDIR:-/tmp}/triad-dev-$(id -u 2>/dev/null || echo user)}}
 case $log_dir in /*|[a-zA-Z]:[\\/]*) ;; *) log_dir=$PWD/$log_dir ;; esac
 case $output in ''|/*|[a-zA-Z]:[\\/]*) ;; *) output=$PWD/$output ;; esac
 cd -- "$1"
@@ -138,11 +141,21 @@ fi
 # Environment defaults must obey the same argument boundary as explicit options.
 triad_require_value --model "$model"
 if $allow_non_git; then args+=(--skip-git-repo-check); fi
-stem=$log_dir/codex-$mode-$(date +%Y%m%d-%H%M%S)-$$
-log=$stem.jsonl
+run_name=codex-$mode-$(date +%Y%m%d-%H%M%S)-XXXXXX
+if $dry_run; then
+  run_dir=$log_dir/$run_name
+else
+  umask 077
+  mkdir -p -- "$log_dir"
+  [[ -O $log_dir ]] || triad_error "log directory is owned by another user: $log_dir"
+  # A fresh private directory per run: no predictable file name to pre-plant as a symlink.
+  run_dir=$(mktemp -d "$log_dir/$run_name")
+  if [[ -n $output ]]; then mkdir -p -- "$(dirname -- "$output")"; fi
+fi
+log=$run_dir/events.jsonl
 # Codex always writes to a fresh file; an explicit -o target is replaced only after a
 # successful run, so a failed or aborted run never clobbers or stale-reports it.
-answer=$stem-last.md
+answer=$run_dir/last.md
 args+=(--json -o "$(triad_native_path "$answer")" -)
 if $dry_run; then
   printf '%s\n' "$codex" "${args[@]}"
@@ -150,9 +163,6 @@ if $dry_run; then
   exit 0
 fi
 
-umask 077
-mkdir -p -- "$log_dir"
-if [[ -n $output ]]; then mkdir -p -- "$(dirname -- "$output")"; fi
 if ! $review; then printf 'base_commit: %s\ndirty: %s\n' "$base_commit" "$dirty"; fi
 set +e
 printf '%s' "$task" | "$codex" "${args[@]}" > "$log"
@@ -160,8 +170,14 @@ code=${PIPESTATUS[1]}
 set -e
 last=$answer
 if [[ -n $output && $code == 0 && -s $answer ]]; then
-  cp -- "$answer" "$output"
-  last=$output
+  # Copy beside the target, then rename, so a failed copy never leaves a half-written target.
+  partial=$output.partial.$$
+  if cp -- "$answer" "$partial" && mv -f -- "$partial" "$output"; then
+    last=$output
+  else
+    rm -f -- "$partial"
+    echo "Could not write $output; the answer is in $(triad_native_path "$answer")" >&2
+  fi
 fi
 session_id=$(grep -m 1 -E '"type"[[:space:]]*:[[:space:]]*"thread\.started"' "$log" |
   sed -nE 's/.*"thread_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' || :)

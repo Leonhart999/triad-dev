@@ -262,4 +262,19 @@ reject 'options must come before <workdir>' ask "$workdir" --dry-run
   resolved=$(triad_find_codex)
   [[ $resolved == "$fixture/relbin/codex" ]] || fail "relative codex path not made absolute: $resolved"
 )
+# Guard: an -o target is written via rename, so no partial file is left beside it.
+if ls keep.md.partial.* >/dev/null 2>&1; then fail 'partial -o file left behind'; fi
+# Guard: a relative PATH entry cannot make the worker run a checkout's own git.
+mkdir -p "$workdir/tools"
+printf '#!/usr/bin/env bash\ntouch "$RECORD/checkout-git-ran"\nexit 1\n' > "$workdir/tools/git"
+chmod +x "$workdir/tools/git"
+(cd "$fixture" && PATH="tools:$PATH" worker --dry-run --review "$workdir" </dev/null >stdout 2>stderr) || :
+[[ ! -e $RECORD/checkout-git-ran ]] || fail "worker ran the checkout's git"
+rm -rf -- "$workdir/tools"
+# Guard: every run logs into its own fresh directory.
+worker "$workdir" task >stdout
+first=$(sed -n 's/^log: //p' stdout)
+worker "$workdir" task >stdout
+second=$(sed -n 's/^log: //p' stdout)
+[[ $(dirname -- "$first") != "$(dirname -- "$second")" ]] || fail 'log directory reused across runs'
 echo 'Shell integration tests passed (discovery, worker, resume, review, ask, doctor).'

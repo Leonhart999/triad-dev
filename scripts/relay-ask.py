@@ -61,8 +61,22 @@ MODELS = {"gemini": "gemini-4-neon", "claude": "claude-opus-5-5"}
 SENSITIVE = (
     ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
     "id_ecdsa*", "*credential*", "*secret*", "settings.json", "settings.local.json",
-    "config.toml", "auth.json", ".npmrc", ".pypirc", ".netrc",
+    "config.toml", "auth.json", ".npmrc", ".pypirc", ".netrc", ".htpasswd", "kubeconfig*",
+    "*.tfvars", "*.tfstate",
 )
+# Directories whose contents are refused as a whole (credential stores).
+SENSITIVE_DIRS = {".git", ".ssh", ".aws", ".docker", ".kube", ".gnupg", "gcloud"}
+# Official endpoints that only serve their own vendor's models. A fallback source that
+# points at one of them is skipped for the other provider instead of receiving its prompt.
+VENDOR_HOSTS = {"anthropic.com": "claude", "openai.com": None, "chatgpt.com": None}
+
+
+def serves(provider, base):
+    host = (urlsplit(base).hostname or "").lower()
+    for domain, vendor in VENDOR_HOSTS.items():
+        if host == domain or host.endswith("." + domain):
+            return vendor == provider
+    return True
 
 
 def note(message):
@@ -91,8 +105,15 @@ def credentials(provider):
                     raise ValueError(f"missing {name}")
             return env[base_var], env[key_var], default_api, source
 
+    def usable(base, source):
+        if serves(provider, base):
+            return True
+        note(f"relay-ask: skipping {source} for {provider}: {urlsplit(base).hostname} "
+             f"cannot serve {provider} models; set {prefix}_BASE_URL and {prefix}_API_KEY")
+        return False
+
     base, key = anthropic_pair(env)
-    if base and key:
+    if base and key and usable(base, "claude-env"):
         return base, key, "messages", "claude-env"
 
     # Git Bash callers may override HOME independently of Windows USERPROFILE.
@@ -101,7 +122,7 @@ def credentials(provider):
     try:
         config = json.loads(settings.read_text(encoding="utf-8"))
         base, key = anthropic_pair(config_table(config, "env"))
-        if all(isinstance(v, str) and v for v in (base, key)):
+        if all(isinstance(v, str) and v for v in (base, key)) and usable(base, "claude-settings"):
             return base, key, "messages", "claude-settings"
     except FileNotFoundError:
         pass
@@ -119,7 +140,7 @@ def credentials(provider):
             active = config_table(providers, config.get("model_provider"))
             base = active.get("base_url")
             key = active.get("experimental_bearer_token") or env.get(active.get("env_key", ""))
-            if all(isinstance(v, str) and v for v in (base, key)):
+            if all(isinstance(v, str) and v for v in (base, key)) and usable(base, "codex-config"):
                 return base, key, "chat", "codex-config"
         except FileNotFoundError:
             pass
@@ -182,7 +203,7 @@ def directory_listing(root):
 
 
 def sensitive(path):
-    return (any(part.lower() in {".git", ".aws", ".ssh"} for part in path.parts)
+    return (any(part.lower() in SENSITIVE_DIRS for part in path.parts)
             or any(fnmatch.fnmatchcase(path.name.lower(), pattern) for pattern in SENSITIVE))
 
 
@@ -307,8 +328,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if min(args.timeout, args.max_tokens) <= 0:
         parser.error("--timeout and --max-tokens must be positive")
-    task = (" ".join(args.prompt) if args.prompt and args.prompt != ["-"]
-            else sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+    if args.prompt and args.prompt != ["-"]:
+        task = " ".join(args.prompt)
+    elif args.dry_run and sys.stdin.isatty():
+        task = ""  # a dry run without a task must not wait for terminal input
+    else:
+        task = sys.stdin.buffer.read().decode("utf-8", errors="replace")
     if not task.strip() and not args.dry_run:
         note("relay-ask: empty prompt")
         return 2

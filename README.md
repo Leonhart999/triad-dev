@@ -54,7 +54,7 @@ Then start a session and type `/triad-dev`, or describe a feature and say you wa
 
 ## Configuration
 
-`ask.sh` resolves a **base URL + key pair** for each provider (`<P>` is `CLAUDE` or `GEMINI`) from the first source that has both values. It never pairs a URL from one source with a key from another. If only one variable of a pair in rows 1–2 is set, it stops with an error naming the missing one instead of falling through to the next row.
+`ask.sh` resolves a **base URL + key pair** for each provider (`<P>` is `CLAUDE` or `GEMINI`) from the first source that has both values. It never pairs a URL from one source with a key from another. If only one variable of a pair in rows 1–2 is set, it stops with an error naming the missing one instead of falling through to the next row. Rows 3–4 are skipped for a provider whose models the endpoint cannot serve: an official `api.anthropic.com` is never used for Gemini, and an official OpenAI endpoint for neither. Relays and other hosts are used as found.
 
 | Order | Source | API format default |
 |---|---|---|
@@ -73,7 +73,7 @@ Overrides:
 | `TRIAD_CODEX_REVIEW_MODEL` / `TRIAD_CODEX_REVIEW_DEEP_EFFORT` | Codex reviewer | `gpt-6.2-sol` / `xhigh` (normal reviews use `high`) |
 | `TRIAD_PROMPT_LANG` | language of the built-in role prompts, `en` or `zh` (same as `--lang`). Answers follow the language of the task either way. | `en` |
 | `TRIAD_MAX_CONTEXT_CHARS` | cap on file context sent to Gemini/Claude | `80000` |
-| `TRIAD_LOG_DIR` | where Codex event logs and last messages go | `$TMPDIR/triad-dev` |
+| `TRIAD_LOG_DIR` | where Codex event logs and last messages go (one private subdirectory per run) | `$TMPDIR/triad-dev-<uid>` |
 | `CODEX_BIN`, `TRIAD_PYTHON` | explicit binaries | auto-detected |
 | `TRIAD_ALLOW_INSECURE_HTTP=1` | allow plain `http://` to non-local hosts | off |
 
@@ -94,7 +94,7 @@ export TRIAD_API_KEY=...
 
 ## What leaves your machine, and cost
 
-- **To the Gemini/Claude endpoint:** the task text, the repository file list (up to 200 paths), and the files you pass with `--files`. `--files` only accepts paths inside the workdir and refuses secret-looking files (`.env*`, keys, `*credential*`, `settings.json`, `config.toml`, anything under `.git`/`.ssh`/`.aws`) unless `--allow-sensitive` is given. Every file sent is listed on stderr.
+- **To the Gemini/Claude endpoint:** the task text, the repository file list (up to 200 paths), and the files you pass with `--files`. `--files` only accepts paths inside the workdir and refuses secret-looking files (`.env*`, keys, `*credential*`, `settings.json`, `config.toml`, `*.tfvars`, anything under `.git`, `.ssh`, `.aws`, `.docker`, `.kube`, `.gnupg`) unless `--allow-sensitive` is given. Every file sent is listed on stderr.
 - **To Codex:** whatever the Codex CLI normally sends for a run in that workdir.
 
 Cost: one feature typically means two plan calls, one copy review, one or more Codex worker runs at high effort and up to two Codex reviews. That is noticeably more than a single-model session.
