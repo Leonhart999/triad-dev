@@ -10,41 +10,7 @@
 
 你说出需求，再拍板定下合并后的方案。"先问清单"里的事 agent 也会停下来问你，例如：没有你的授权时合并发布、换整体视觉方向、改接口约定、两轮审查后仍有阻断项。适合新项目、新功能和较大的改造，小修小改不必走这套流程。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/flow.zh-CN.dark.svg">
-  <img src="docs/flow.zh-CN.light.svg" width="880" alt="桑基图：一个功能共 18 步。按角色：Claude 12 步，Gemini 2 步，Codex 2 步，你 2 步。按阶段：方案 6 步，设计与文案 3 步，接口与后端 3 步，合并到上线 6 步。">
-</picture>
-
-<details>
-<summary>同样的数字，表格版</summary>
-
-| 阶段 | 步数 | Claude | Gemini | Codex | 你 |
-|---|---|---|---|---|---|
-| 方案 | 6 | 3 | 1 | | 2 |
-| 设计与文案 | 3 | 2 | 1 | | |
-| 接口与后端 | 3 | 2 | | 1 | |
-| 合并到上线 | 6 | 5 | | 1 | |
-| **合计** | **18** | **12** | **2** | **2** | **2** |
-
-下面流程图里的每个方框算一步，归它所在的那一列。
-</details>
-
-```mermaid
-flowchart TD
-  U1([你：说出需求]) --> S[Claude：查代码、数据、线上状态]
-  S --> P1[Claude：出一份方案]
-  S --> P2[Gemini：独立出一份方案]
-  P1 --> M[Claude：逐条对比、合成一份<br/>标清采纳了谁的、没采纳的为什么]
-  P2 --> M
-  M --> U2([你：拍板])
-  U2 --> D[Claude：出设计稿]
-  D --> C[Gemini：审交互和文案]
-  C --> R[Claude：取舍、改稿]
-  R --> I[Claude：定接口和验收标准]
-  I -- 派活单 --> X[Codex：写成块的后端]
-  X -- 回执 --> T[Claude：读改动、写前端、自己跑测试]
-  T --> PR[开合并请求] --> RV[Codex 审查，最多 2 轮] --> CK[自动检查] --> MG[合并] --> RL[发布] --> V[核实线上]
-```
+<img src="docs/workflow.png" width="860" alt="四列泳道流程图：我、Claude（主控）、Gemini 4 Neon、Codex（GPT）。我说出需求；Claude 主控摸底并出一份方案，Gemini 独立出一份方案；Claude 逐条对比、合成一份；我拍板；Claude 出设计稿，Gemini 审交互和文案，Claude 取舍、改稿；Claude 定接口和验收标准，派活单交给 Codex（GPT-6.2 Astra）写成块的后端并回执；Claude 读改动、自己跑测试；开合并请求以后一路自动：Codex 审查（GPT-6.2 Sol，最多 2 轮）、自动检查、合并、发布、核实线上。">
 
 完整流程见 [SKILL.md](SKILL.md)，包括哪些操作要先问你，以及某个模型不可用时怎么降级。
 

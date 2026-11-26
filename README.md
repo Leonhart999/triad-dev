@@ -10,41 +10,7 @@ A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill that runs a t
 
 You state the request and approve the merged plan. The agent also stops to ask before anything on the ask-first list, such as merging and releasing without your go-ahead, a new visual direction, a contract change or review blockers left after two rounds. The skill is meant for new projects, new features and larger refactors, not one-line fixes.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/flow.dark.svg">
-  <img src="docs/flow.light.svg" width="880" alt="Sankey diagram of the 18 steps in one feature. By role: Claude 12, Gemini 2, Codex 2, you 2. By stage: plan 6, design and copy 3, interfaces and backend 3, PR to live 6.">
-</picture>
-
-<details>
-<summary>Same numbers as a table</summary>
-
-| Stage | Steps | Claude | Gemini | Codex | You |
-|---|---|---|---|---|---|
-| Plan | 6 | 3 | 1 | | 2 |
-| Design & copy | 3 | 2 | 1 | | |
-| Interfaces & backend | 3 | 2 | | 1 | |
-| PR to live | 6 | 5 | | 1 | |
-| **Total** | **18** | **12** | **2** | **2** | **2** |
-
-Each box in the workflow diagram below counts as one step, owned by the lane it sits in.
-</details>
-
-```mermaid
-flowchart TD
-  U1([You: state the request]) --> S[Claude: survey code, data, live state]
-  S --> P1[Claude: own plan]
-  S --> P2[Gemini: independent plan]
-  P1 --> M[Claude: compare and merge,<br/>marking what was taken and why]
-  P2 --> M
-  M --> U2([You: decide])
-  U2 --> D[Claude: design draft]
-  D --> C[Gemini: review interaction and copy]
-  C --> R[Claude: revise]
-  R --> I[Claude: fix interfaces and acceptance criteria]
-  I -- dispatch sheet --> X[Codex: backend chunk]
-  X -- result --> T[Claude: read diff, build frontend, run tests]
-  T --> PR[Open PR] --> RV[Codex review, max 2 rounds] --> CK[Automatic checks] --> MG[Merge] --> RL[Release] --> V[Verify live]
-```
+<img src="docs/workflow.png" width="860" alt="Workflow diagram in four lanes: you, Claude (lead), Gemini 4 Neon and Codex (GPT). You state the request; Claude surveys, writes a plan while Gemini writes an independent one; Claude compares and merges them; you decide; Claude drafts the design, Gemini reviews interaction and copy, Claude revises; Claude fixes interfaces and acceptance criteria and sends a dispatch sheet to Codex (GPT-6.2 Astra), which writes the backend and reports back; Claude reads the diff and runs the tests; after the PR is opened it runs straight through Codex review (GPT-6.2 Sol, at most 2 rounds), automatic checks, merge, release and live verification.">
 
 The full procedure, including the ask-first list and the fallbacks for when a model is unavailable, is in [SKILL.md](SKILL.md).
 
