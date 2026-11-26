@@ -41,9 +41,9 @@ flowchart TD
 
 ```bash
 # 用户级
-git clone https://github.com/<you>/triad-dev ~/.claude/skills/triad-dev
+git clone https://github.com/Leonhart999/triad-dev ~/.claude/skills/triad-dev
 # 或项目级
-git clone https://github.com/<you>/triad-dev .claude/skills/triad-dev
+git clone https://github.com/Leonhart999/triad-dev .claude/skills/triad-dev
 
 # 项目级安装时把 ~/.claude/... 换成 .claude/...
 bash ~/.claude/skills/triad-dev/scripts/doctor.sh          # 检查工具和配置

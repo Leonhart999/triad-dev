@@ -41,9 +41,9 @@ The full procedure, including the ask-first list and the fallbacks for when a mo
 
 ```bash
 # user-level skill
-git clone https://github.com/<you>/triad-dev ~/.claude/skills/triad-dev
+git clone https://github.com/Leonhart999/triad-dev ~/.claude/skills/triad-dev
 # or project-level
-git clone https://github.com/<you>/triad-dev .claude/skills/triad-dev
+git clone https://github.com/Leonhart999/triad-dev .claude/skills/triad-dev
 
 # use .claude/... instead of ~/.claude/... for a project-level install
 bash ~/.claude/skills/triad-dev/scripts/doctor.sh          # checks tools and config
