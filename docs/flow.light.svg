@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 440" width="880" height="440" role="img" aria-labelledby="t d">
+  <title id="t">triad-dev: who does what</title>
+  <desc id="d">Steps each role owns in one feature, counted from the workflow diagram</desc>
+  <style>
+  text { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #191919; }
+  .secondary { fill: #666666; }
+  .center-bar { fill: #191919; }
+  .stage-bar { fill: #9c9c9c; }
+  .out { fill: #8a8a8a; fill-opacity: 0.22; }
+  .claude { fill: #257de0; }
+  .gemini { fill: #f47230; }
+  .codex { fill: #00b894; }
+  .you { fill: #f2a600; }
+  .in { fill-opacity: 0.28; }
+  </style>
+  <text class="secondary" x="24" y="30" font-size="14">Steps each role owns in one feature, counted from the workflow diagram</text>
+  <path class="claude in" d="M158,71.0 C274.0,71.0 274.0,89.0 390,89.0 L390,289.7 C274.0,289.7 274.0,271.7 158,271.7 Z"/>
+  <rect class="claude" x="150" y="70.0" width="8" height="202.7" rx="2"/>
+  <text x="140" y="176.3" text-anchor="end" font-size="15">Claude 12</text>
+  <path class="gemini in" d="M158,285.7 C274.0,285.7 274.0,291.7 390,291.7 L390,323.4 C274.0,323.4 274.0,317.4 158,317.4 Z"/>
+  <rect class="gemini" x="150" y="284.7" width="8" height="33.8" rx="2"/>
+  <text x="140" y="306.6" text-anchor="end" font-size="15">Gemini 2</text>
+  <path class="codex in" d="M158,331.4 C274.0,331.4 274.0,325.4 390,325.4 L390,357.2 C274.0,357.2 274.0,363.2 158,363.2 Z"/>
+  <rect class="codex" x="150" y="330.4" width="8" height="33.8" rx="2"/>
+  <text x="140" y="352.3" text-anchor="end" font-size="15">Codex 2</text>
+  <path class="you in" d="M158,377.2 C274.0,377.2 274.0,359.2 390,359.2 L390,391.0 C274.0,391.0 274.0,409.0 158,409.0 Z"/>
+  <rect class="you" x="150" y="376.2" width="8" height="33.8" rx="2"/>
+  <text x="140" y="398.1" text-anchor="end" font-size="15">You 2</text>
+  <rect class="center-bar" x="390" y="88.0" width="10" height="304.0" rx="2"/>
+  <text x="395.0" y="76.0" text-anchor="middle" font-size="16" font-weight="700">One feature · 18 steps</text>
+  <path class="out" d="M400,89.0 C510.0,89.0 510.0,71.0 620,71.0 L620,170.3 C510.0,170.3 510.0,188.3 400,188.3 Z"/>
+  <rect class="stage-bar" x="620" y="70.0" width="8" height="101.3" rx="2"/>
+  <text x="638" y="118.7" font-size="15">Plan 6 · 33%</text>
+  <text class="secondary" x="638" y="136.7" font-size="12.5">Claude 3 · Gemini 1 · You 2</text>
+  <path class="out" d="M400,190.3 C510.0,190.3 510.0,184.3 620,184.3 L620,233.0 C510.0,233.0 510.0,239.0 400,239.0 Z"/>
+  <rect class="stage-bar" x="620" y="183.3" width="8" height="50.7" rx="2"/>
+  <text x="638" y="206.7" font-size="15">Design &amp; copy 3 · 17%</text>
+  <text class="secondary" x="638" y="224.7" font-size="12.5">Claude 2 · Gemini 1</text>
+  <path class="out" d="M400,241.0 C510.0,241.0 510.0,247.0 620,247.0 L620,295.7 C510.0,295.7 510.0,289.7 400,289.7 Z"/>
+  <rect class="stage-bar" x="620" y="246.0" width="8" height="50.7" rx="2"/>
+  <text x="638" y="269.3" font-size="15">Interfaces &amp; backend 3 · 17%</text>
+  <text class="secondary" x="638" y="287.3" font-size="12.5">Claude 2 · Codex 1</text>
+  <path class="out" d="M400,291.7 C510.0,291.7 510.0,309.7 620,309.7 L620,409.0 C510.0,409.0 510.0,391.0 400,391.0 Z"/>
+  <rect class="stage-bar" x="620" y="308.7" width="8" height="101.3" rx="2"/>
+  <text x="638" y="357.3" font-size="15">PR to live 6 · 33%</text>
+  <text class="secondary" x="638" y="375.3" font-size="12.5">Claude 5 · Codex 1</text>
+</svg>

@@ -10,6 +10,25 @@ A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill that runs a t
 
 You state the request and approve the merged plan. The agent also stops to ask before anything on the ask-first list, such as merging and releasing without your go-ahead, a new visual direction, a contract change or review blockers left after two rounds. The skill is meant for new projects, new features and larger refactors, not one-line fixes.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/flow.dark.svg">
+  <img src="docs/flow.light.svg" width="880" alt="Sankey diagram of the 18 steps in one feature. By role: Claude 12, Gemini 2, Codex 2, you 2. By stage: plan 6, design and copy 3, interfaces and backend 3, PR to live 6.">
+</picture>
+
+<details>
+<summary>Same numbers as a table</summary>
+
+| Stage | Steps | Claude | Gemini | Codex | You |
+|---|---|---|---|---|---|
+| Plan | 6 | 3 | 1 | | 2 |
+| Design & copy | 3 | 2 | 1 | | |
+| Interfaces & backend | 3 | 2 | | 1 | |
+| PR to live | 6 | 5 | | 1 | |
+| **Total** | **18** | **12** | **2** | **2** | **2** |
+
+Each box in the workflow diagram below counts as one step, owned by the lane it sits in.
+</details>
+
 ```mermaid
 flowchart TD
   U1([You: state the request]) --> S[Claude: survey code, data, live state]

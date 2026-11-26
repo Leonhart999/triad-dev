@@ -10,6 +10,25 @@
 
 你说出需求，再拍板定下合并后的方案。"先问清单"里的事 agent 也会停下来问你，例如：没有你的授权时合并发布、换整体视觉方向、改接口约定、两轮审查后仍有阻断项。适合新项目、新功能和较大的改造，小修小改不必走这套流程。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/flow.zh-CN.dark.svg">
+  <img src="docs/flow.zh-CN.light.svg" width="880" alt="桑基图：一个功能共 18 步。按角色：Claude 12 步，Gemini 2 步，Codex 2 步，你 2 步。按阶段：方案 6 步，设计与文案 3 步，接口与后端 3 步，合并到上线 6 步。">
+</picture>
+
+<details>
+<summary>同样的数字，表格版</summary>
+
+| 阶段 | 步数 | Claude | Gemini | Codex | 你 |
+|---|---|---|---|---|---|
+| 方案 | 6 | 3 | 1 | | 2 |
+| 设计与文案 | 3 | 2 | 1 | | |
+| 接口与后端 | 3 | 2 | | 1 | |
+| 合并到上线 | 6 | 5 | | 1 | |
+| **合计** | **18** | **12** | **2** | **2** | **2** |
+
+下面流程图里的每个方框算一步，归它所在的那一列。
+</details>
+
 ```mermaid
 flowchart TD
   U1([你：说出需求]) --> S[Claude：查代码、数据、线上状态]
