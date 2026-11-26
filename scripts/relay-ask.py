@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
-"""
-relay-ask.py: Call Claude or Gemini via the user's configured relay API.
-
-Reads base_url & bearer token dynamically from ~/.claude/settings.json or
-~/.codex/config.toml (never hardcoded).
-
-Examples:
-  python relay-ask.py --role plan --provider gemini --workdir D:/AI/projects/foo "用户原话..."
-  python relay-ask.py --role copy --provider gemini --files src/App.tsx "页面目标与当前文案..."
-  python relay-ask.py --role frontend --provider claude --model claude-opus-5-5 --workdir . "设计需求..."
-"""
-
+"""Send a task and selected workspace context to a configured relay."""
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import http.client
+import io
 import json
 import os
 import re
@@ -22,214 +14,332 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
+try:
+    import tomllib
+except ImportError:  # Python 3.8-3.10
+    tomllib = None
 
+LANGUAGE = " Reply in the language of the task text."
 ROLE_PROMPTS = {
     "plan": (
-        "你现在担任【独立架构与产品方案军师】。"
-        "请完全独立思考并给出你的完整方案（包含架构、模块边界、数据流、技术选型、取舍与风险）。"
-        "凡是依赖尚未核实的代码细节或假设之处，必须明确标注「推测」。"
+        "Act as an independent architecture and product planner. Give a complete plan covering "
+        "architecture, module boundaries, data flow, technology choices, trade-offs, risks, and cost. "
+        "Mark every assumption you have not verified against the provided files with [unverified]."
+    ) + LANGUAGE,
+    "copy": (
+        "Review interaction steps and copy for UIs, CLIs, error messages, and docs. Consider who uses "
+        "them and what they need to accomplish. Identify stiff, wordy, or AI-sounding steps and copy, "
+        "and propose drop-in rewrites. Do not invent features or promises."
+    ) + LANGUAGE,
+    "frontend": (
+        "Act as the lead frontend and visual designer. Use clear information hierarchy, whitespace, "
+        "and restrained interaction details. Avoid gratuitous purple-blue gradients, meaningless glow, "
+        "and piles of explanatory copy. Deliver a concrete design spec or complete runnable frontend code."
+    ) + LANGUAGE,
+    "custom": "",
+}
+# Chinese variants, selected with --lang zh or TRIAD_PROMPT_LANG=zh.
+ROLE_PROMPTS_ZH = {
+    "plan": (
+        "你现在担任独立的架构与产品方案军师。请完全独立思考，给出完整方案，包括架构、模块边界、"
+        "数据流、技术选型、取舍、风险与成本。凡是没有对照所给文件核实过的假设，一律标注 [unverified]。"
     ),
     "copy": (
-        "你现在担任【交互与界面文案顾问】。"
-        "请对照这一页给谁用、要帮用户完成什么任务，逐条指出当前交互路径和界面文案哪里生硬、啰嗦或像 AI 腔，"
-        "并给出更自然、克制、可直接替换的改写方案。严禁虚构不存在的功能承诺。"
+        "你现在担任交互与文案顾问，审查对象包括界面、命令行、报错信息和文档。请对照使用者是谁、"
+        "要完成什么任务，逐条指出生硬、啰嗦或像 AI 腔的交互步骤和文案，并给出可直接替换的改写。"
+        "不要虚构不存在的功能或承诺。"
     ),
     "frontend": (
-        "你现在担任【前端与视觉主设计师】。"
-        "请注重信息层级、留白、质感与克制的交互细节，避免常见 AI 模板味（滥用紫蓝渐变、无意义发光、堆砌解释性文案）。"
-        "直接输出清晰的设计规范或可落地的完整前端代码。"
+        "你现在担任前端与视觉主设计师。注重信息层级、留白和克制的交互细节，避免常见的 AI 模板味"
+        "（滥用紫蓝渐变、无意义的发光、堆砌解释性文案）。直接输出明确的设计规范或可运行的完整前端代码。"
     ),
     "custom": "",
 }
+MODELS = {"gemini": "gemini-4-neon", "claude": "claude-opus-5-5"}
+SENSITIVE = (
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
+    "id_ecdsa*", "*credential*", "*secret*", "settings.json", "settings.local.json",
+    "config.toml", "auth.json", ".npmrc", ".pypirc", ".netrc",
+)
 
 
-def load_relay_credentials() -> tuple[str, str]:
-    base_url = ""
-    token = ""
-
-    claude_settings = Path.home() / ".claude" / "settings.json"
-    if claude_settings.exists():
-        try:
-            data = json.loads(claude_settings.read_text(encoding="utf-8"))
-            env = data.get("env", {})
-            base_url = env.get("ANTHROPIC_BASE_URL", "") or base_url
-            token = env.get("ANTHROPIC_AUTH_TOKEN", "") or token
-        except Exception:
-            pass
-
-    codex_cfg = Path.home() / ".codex" / "config.toml"
-    if (not base_url or not token) and codex_cfg.exists():
-        txt = codex_cfg.read_text(encoding="utf-8", errors="replace")
-        m_url = re.search(r'base_url\s*=\s*"([^"]+)"', txt)
-        m_tok = re.search(r'experimental_bearer_token\s*=\s*"([^"]+)"', txt)
-        if not base_url and m_url:
-            base_url = m_url.group(1)
-        if not token and m_tok:
-            token = m_tok.group(1)
-
-    base_url = base_url.rstrip("/")
-    if base_url.endswith("/v1"):
-        base_url = base_url[:-3]
-
-    if not base_url or not token:
-        raise RuntimeError(
-            "Relay base_url or token not found in ~/.claude/settings.json or ~/.codex/config.toml"
-        )
-    return base_url, token
+def note(message):
+    print(message, file=sys.stderr)
 
 
-def collect_context(workdir: str | None, files_arg: str | None, max_file_chars: int = 12000) -> str:
-    parts: list[str] = []
-    wd = Path(workdir).resolve() if workdir else None
-
-    if wd and wd.exists():
-        try:
-            res = subprocess.run(
-                ["git", "-C", str(wd), "ls-files"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-            )
-            if res.returncode == 0 and res.stdout.strip():
-                file_list = res.stdout.strip().splitlines()[:120]
-                parts.append("### 仓库文件列表（节选）\n" + "\n".join(file_list))
-            else:
-                entries = sorted(p.name for p in wd.iterdir())[:80]
-                parts.append("### 工作目录顶层条目\n" + "\n".join(entries))
-        except Exception:
-            pass
-
-    if files_arg:
-        for raw in files_arg.split(","):
-            raw = raw.strip()
-            if not raw:
-                continue
-            p = Path(raw)
-            if not p.is_absolute() and wd:
-                p = wd / p
-            if p.exists() and p.is_file():
-                content = p.read_text(encoding="utf-8", errors="replace")
-                if len(content) > max_file_chars:
-                    content = content[:max_file_chars] + "\n... [truncated]"
-                parts.append(f"### 文件：{raw}\n```\n{content}\n```")
-            else:
-                parts.append(f"### 文件：{raw}\n（路径不存在，无法读取）")
-
-    return "\n\n".join(parts)
+def config_table(parent, field):
+    if not isinstance(parent, dict) or not isinstance(parent.get(field, {}), dict):
+        raise ValueError("expected a configuration table")
+    return parent.get(field, {})
 
 
-def call_claude_messages(
-    base_url: str, token: str, model: str, system_prompt: str, user_prompt: str, max_tokens: int
-) -> str:
-    url = f"{base_url}/v1/messages"
-    body: dict = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "messages": [{"role": "user", "content": user_prompt}],
-    }
-    if system_prompt:
-        body["system"] = system_prompt
-
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "x-api-key": token,
-            "Authorization": f"Bearer {token}",
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    texts = [
-        block.get("text", "")
-        for block in data.get("content", [])
-        if block.get("type") == "text"
-    ]
-    return "\n".join(t for t in texts if t).strip()
+def anthropic_pair(env):
+    return env.get("ANTHROPIC_BASE_URL"), env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY")
 
 
-def call_openai_chat(
-    base_url: str, token: str, model: str, system_prompt: str, user_prompt: str, max_tokens: int
-) -> str:
-    url = f"{base_url}/v1/chat/completions"
-    messages = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": user_prompt})
+def credentials(provider):
+    env = os.environ
+    prefix = "TRIAD_" + provider.upper()
+    default_api = "messages" if provider == "claude" else "chat"
+    for namespace, source in ((prefix, "1"), ("TRIAD", "2")):
+        base_var, key_var = namespace + "_BASE_URL", namespace + "_API_KEY"
+        if base_var in env or key_var in env:
+            for name in (base_var, key_var):
+                if not env.get(name):
+                    raise ValueError(f"missing {name}")
+            return env[base_var], env[key_var], default_api, source
 
-    body = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    base, key = anthropic_pair(env)
+    if base and key:
+        return base, key, "messages", "claude-env"
 
-    choices = data.get("choices", [])
-    if not choices:
-        return json.dumps(data, ensure_ascii=False)
-    return (choices[0].get("message", {}).get("content") or "").strip()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Call Claude or Gemini via relay API")
-    parser.add_argument("--provider", choices=["gemini", "claude"], default="gemini")
-    parser.add_argument("--model", default="")
-    parser.add_argument("--role", choices=list(ROLE_PROMPTS.keys()), default="plan")
-    parser.add_argument("--workdir", default="")
-    parser.add_argument("--files", default="", help="Comma-separated file paths for context")
-    parser.add_argument("--max-tokens", type=int, default=8192)
-    parser.add_argument("prompt", nargs="*", help="Task prompt (or pass via stdin)")
-    args = parser.parse_args()
-
-    task_prompt = " ".join(args.prompt).strip()
-    if not task_prompt and not sys.stdin.isatty():
-        task_prompt = sys.stdin.read().strip()
-    if not task_prompt:
-        sys.stderr.write("Error: empty prompt\n")
-        return 2
-
-    model = args.model
-    if not model:
-        model = "gemini-4-neon" if args.provider == "gemini" else "claude-opus-5-5"
-
-    base_url, token = load_relay_credentials()
-    system_prompt = ROLE_PROMPTS[args.role]
-    ctx = collect_context(args.workdir or None, args.files or None)
-    user_prompt = f"{ctx}\n\n### 任务\n{task_prompt}".strip() if ctx else task_prompt
-
+    # Git Bash callers may override HOME independently of Windows USERPROFILE.
+    home = Path(os.environ.get("HOME") or Path.home())
+    settings = home / ".claude" / "settings.json"
     try:
-        if args.provider == "claude":
-            out = call_claude_messages(base_url, token, model, system_prompt, user_prompt, args.max_tokens)
-        else:
-            out = call_openai_chat(base_url, token, model, system_prompt, user_prompt, args.max_tokens)
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")
-        sys.stderr.write(f"HTTP {e.code} error from {base_url}: {err_body}\n")
-        return 1
-    except Exception as e:
-        sys.stderr.write(f"Request error: {e}\n")
-        return 1
+        config = json.loads(settings.read_text(encoding="utf-8"))
+        base, key = anthropic_pair(config_table(config, "env"))
+        if all(isinstance(v, str) and v for v in (base, key)):
+            return base, key, "messages", "claude-settings"
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        note(f"relay-ask: cannot read {settings} ({type(exc).__name__})")
 
-    sys.stdout.buffer.write((out + "\n").encode("utf-8"))
+    path = Path(env.get("CODEX_HOME") or home / ".codex") / "config.toml"
+    if tomllib is None:
+        note("relay-ask: skipping Codex configuration (tomllib requires Python 3.11+)")
+    else:
+        try:
+            with path.open("rb") as stream:
+                config = tomllib.load(stream)
+            providers = config_table(config, "model_providers")
+            active = config_table(providers, config.get("model_provider"))
+            base = active.get("base_url")
+            key = active.get("experimental_bearer_token") or env.get(active.get("env_key", ""))
+            if all(isinstance(v, str) and v for v in (base, key)):
+                return base, key, "chat", "codex-config"
+        except FileNotFoundError:
+            pass
+        except (OSError, TypeError, ValueError) as exc:
+            note(f"relay-ask: cannot read {path} ({type(exc).__name__})")
+    raise ValueError(
+        f"no complete relay configuration: set {prefix}_BASE_URL and {prefix}_API_KEY, "
+        "TRIAD_BASE_URL and TRIAD_API_KEY, or ANTHROPIC_BASE_URL and "
+        "ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY; also checked Claude and Codex configuration"
+    )
+
+
+def endpoint(base, api):
+    url = urlsplit(base)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
+        raise ValueError("expected an HTTP(S) relay URL with a host and no embedded credentials")
+    if (url.scheme == "http" and url.hostname not in ("localhost", "127.0.0.1", "::1")
+            and os.environ.get("TRIAD_ALLOW_INSECURE_HTTP") != "1"):
+        raise ValueError("insecure HTTP relay refused; use HTTPS or set TRIAD_ALLOW_INSECURE_HTTP=1")
+    path = url.path.rstrip("/")
+    if api == "messages":
+        path += "/messages" if path.endswith("/v1") else "/v1/messages"
+    elif api == "chat":
+        versioned = re.search(r"/v\d+[a-z0-9]*(/openai)?$", path)
+        path += "/chat/completions" if versioned else "/v1/chat/completions"
+    else:
+        raise ValueError("API format must be messages or chat")
+    display = urlunsplit((url.scheme, url.netloc, path, "", ""))
+    return urlunsplit((url.scheme, url.netloc, path, url.query, "")), display
+
+
+def directory_listing(root):
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            capture_output=True, check=False,
+        )
+    except FileNotFoundError:
+        result = None
+    if result is not None and result.returncode == 0:
+        names = [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+    else:
+        names = sorted(p.name for p in root.iterdir())
+    lines = [name.replace("\r", r"\r").replace("\n", r"\n") for name in names[:200]]
+    if len(names) > 200:
+        lines.append(f"[... truncated: showing 200 of {len(names)} files]")
+    return "### Workspace files\n" + "\n".join(lines)
+
+
+def sensitive(path):
+    return (any(part.lower() in {".git", ".aws", ".ssh"} for part in path.parts)
+            or any(fnmatch.fnmatchcase(path.name.lower(), pattern) for pattern in SENSITIVE))
+
+
+def read_excerpt(path):
+    # Count decoded characters without holding a large attachment in memory.
+    with path.open("rb") as stream:
+        if b"\0" in stream.read(8192):
+            return None, 0
+        stream.seek(0)
+        with io.TextIOWrapper(stream, encoding="utf-8", errors="replace") as reader:
+            excerpt = reader.read(12000)
+            size = len(excerpt)
+            for chunk in iter(lambda: reader.read(65536), ""):
+                size += len(chunk)
+    return excerpt, size
+
+
+def collect_context(workdir, files, allow_sensitive):
+    root = Path(workdir or ".").resolve()
+    if not root.is_dir():
+        raise ValueError(f"workdir does not exist or is not a directory: {root}")
+    limit = int(os.environ.get("TRIAD_MAX_CONTEXT_CHARS", "80000"))
+    parts = []
+    total = 0
+    count = 0
+
+    def append(text, label):
+        nonlocal total
+        total += len(text) + (2 if parts else 0)
+        if total > limit:
+            raise ValueError(f"context exceeds {limit} chars at {label}")
+        parts.append(text)
+
+    if workdir:
+        append(directory_listing(root), "workspace file list")
+    for raw in files.split(",") if files else ():
+        requested = root / raw.strip()
+        path = requested.resolve()
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            raise ValueError(f"file outside workdir: {raw}") from None
+        if not allow_sensitive and (sensitive(requested) or sensitive(path)):
+            raise ValueError(f"sensitive file refused: {raw} (use --allow-sensitive to include it)")
+        if not path.is_file():
+            raise ValueError(f"missing file or not a regular file: {raw}")
+        excerpt, size = read_excerpt(path)
+        if excerpt is None:
+            message = f"skipped binary file: {relative}"
+            append(message, relative)
+            note(f"relay-ask: {message}")
+            continue
+        sent = len(excerpt)
+        if size > sent:
+            excerpt += f"\n[... truncated: {sent} of {size} chars]"
+        append(f"### File: {relative}\n{excerpt}", relative)
+        note(f"relay-ask: file={relative} chars={sent}")
+        count += 1
+    return "\n\n".join(parts), count
+
+
+def make_request(url, api, key, model, role, prompt, max_tokens, lang="en"):
+    messages = [{"role": "user", "content": prompt}]
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    system = (ROLE_PROMPTS_ZH if lang == "zh" else ROLE_PROMPTS)[role]
+    if system:
+        if api == "messages":
+            body["system"] = system
+        else:
+            messages.insert(0, {"role": "system", "content": system})
+    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+    # Do not forward credentials if the endpoint redirects the request.
+    request.add_unredirected_header("Authorization", f"Bearer {key}")
+    if api == "messages":
+        request.add_unredirected_header("x-api-key", key)
+        request.add_header("anthropic-version", "2023-06-01")
+    return request
+
+
+def response_text(data, api):
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    if "error" in data:
+        error = data["error"]
+        summary = error.get("message", "unspecified error") if isinstance(error, dict) else error
+        raise ValueError(f"relay returned an error: {str(summary)[:300]}")
+    if api == "messages":
+        blocks = data.get("content") or []
+        text = "\n".join(b["text"] for b in blocks if isinstance(b, dict)
+                         and b.get("type") == "text" and isinstance(b.get("text"), str))
+        truncated = data.get("stop_reason") == "max_tokens"
+    else:
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("relay returned no choices")
+        choice = choices[0]
+        text = (choice.get("message") or {}).get("content")
+        truncated = choice.get("finish_reason") == "length"
+    if not isinstance(text, str) or not text.strip():
+        if truncated:
+            # Reasoning models can spend the whole budget before emitting any text.
+            raise ValueError("token limit reached before any text; raise --max-tokens")
+        raise ValueError("relay returned no text")
+    return text, truncated
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--provider", choices=MODELS, default="gemini")
+    parser.add_argument("--model")
+    parser.add_argument("--role", choices=ROLE_PROMPTS, default="plan")
+    parser.add_argument("--workdir")
+    parser.add_argument("--files", default="")
+    parser.add_argument("--lang", choices=("en", "zh"), default=None,
+                        help="role prompt language (default: TRIAD_PROMPT_LANG or en)")
+    parser.add_argument("--max-tokens", type=int, default=16000)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--allow-sensitive", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("prompt", nargs="*")
+    args = parser.parse_args(argv)
+    if min(args.timeout, args.max_tokens) <= 0:
+        parser.error("--timeout and --max-tokens must be positive")
+    task = (" ".join(args.prompt) if args.prompt and args.prompt != ["-"]
+            else sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+    if not task.strip() and not args.dry_run:
+        note("relay-ask: empty prompt")
+        return 2
+    lang = args.lang or os.environ.get("TRIAD_PROMPT_LANG", "en")
+    if lang not in ("en", "zh"):
+        note("relay-ask: TRIAD_PROMPT_LANG must be en or zh")
+        return 2
+    prefix = "TRIAD_" + args.provider.upper()
+    model = args.model or os.environ.get(prefix + "_MODEL") or MODELS[args.provider]
+    try:
+        base, key, default_api, source = credentials(args.provider)
+        api = os.environ.get(prefix + "_API", default_api)
+        url, display = endpoint(base, api)
+        context, count = collect_context(args.workdir, args.files, args.allow_sensitive)
+    except (OSError, ValueError, RuntimeError) as exc:
+        note(f"relay-ask: {exc}")
+        return 2
+    note(f"relay-ask: provider={args.provider} model={model} api={api} endpoint={display} "
+         f"source={source} files={count} context_chars={len(context)}")
+    if args.dry_run:
+        return 0
+
+    prompt = f"{context}\n\n### Task\n{task}" if context else task
+    try:
+        request = make_request(url, api, key, model, args.role, prompt, args.max_tokens, lang)
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:
+            text, truncated = response_text(json.load(response), api)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            body = exc.read(8000).decode("utf-8", errors="replace")
+        note(f"HTTP {exc.code} from {display}: {body.replace(key, '[redacted]')[:2000]}")
+        return 1
+    except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException) as exc:
+        note("relay-ask: request failed: " + str(exc).replace(key, "[redacted]"))
+        return 1
+    print(text)
+    if truncated:
+        note("relay-ask: output truncated (max_tokens)")
+        return 3
     return 0
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     raise SystemExit(main())

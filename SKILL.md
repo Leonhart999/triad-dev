@@ -1,97 +1,127 @@
 ---
 name: triad-dev
-description: "三模型协同开发工作流（Claude 主控/前端 + Gemini 4 Neon 军师/文案顾问 + Codex GPT-6.2 后端/审查）。触发词：/triad-dev、三模型协同、triad-dev。适用于从零开发新项目、新功能或较大架构改造：Claude 与 Gemini 各自独立出方案并对比合并给用户拍板；Claude 出设计稿并交 Gemini 审交互文案；接口定死后派成块后端给 Codex (gpt-6.2-astra) 并由 Claude 读改动验收测试；开合并请求后经 Codex (gpt-6.2-sol) 最多两轮审查、自动检查、合并、发布并核实线上结果。小修小改不使用本流程。"
+description: "Three-model development workflow: Claude leads and builds the frontend, Gemini gives an independent second plan and reviews UI copy, Codex writes contract-bound backend chunks and reviews the PR. Use for new projects, new features or larger architecture changes, not for small fixes. Triggers: /triad-dev, triad-dev, 三模型协同, three-model workflow."
 ---
 
-# Triad-Dev：三模型协同开发工作流
+# Triad-Dev
 
-把三个模型放到最合适的位置上，形成从需求到上线的完整闭环：
-- **用户**：只做两件事——**说出需求**、**拍板**（以及密码/2FA 等必须本人确认的操作）。
-- **Claude（主控 & 前端设计 & 验收）**：理解需求、查代码/数据/线上、写主方案、做前端与视觉设计、定接口与验收标准、读 Codex diff、写前端并跑通测试、统筹上线与核实。
-  - 若当前会话主模型本身不是 Claude（例如运行在 Gemini 等模型下），或需要单独调用 Claude 出方案/前端设计稿，统一通过中转站脚本 `relay-ask.py --provider claude` 调用 **`claude-opus-5-5`**（不使用 `claude-fable-5-2`）。
-- **Gemini 4 Neon（军师 & 文案/交互顾问）**：通过中转站 API 脚本调用 `gemini-4-neon`，只读不改文件，负责独立出备选方案、审查 UI 交互与文案。
-- **Codex / GPT（成块后端 & 代码审查）**：通过本机 `codex.exe` 封装脚本调用——`gpt-6.2-astra`（`xhigh`）写接口定死的成块后端/算法/数据处理；`gpt-6.2-sol` 做上限 2 轮的代码审查。
+Three models, each in the seat it is best at, from request to verified release.
 
-## 内置调度脚本（位于 `~/.claude/skills/triad-dev/scripts/`）
+| Who | Role |
+|---|---|
+| User | States the request and makes the calls at the decision points. Also does anything only they can do (passwords, 2FA). |
+| Claude (lead, the host session) | Understands the request; reads code, data and live state; writes the main plan; designs and builds the frontend; fixes interfaces and acceptance criteria; reads every Codex diff; runs the tests; drives release and verification. |
+| Gemini (advisor, via `ask.sh`) | Read-only. Writes an independent second plan and reviews interaction and copy. |
+| Codex (via `codex-worker.sh`) | Worker model: builds contract-bound backend, algorithm and data-processing chunks. Review model: reviews the PR, at most 2 rounds. |
 
-1. **中转站 API 调用（Claude & Gemini）**：
-   - 自动读取 `~/.claude/settings.json` 或 `~/.codex/config.toml` 的中转站地址与密钥，可附带 `--workdir` 仓库文件清单与 `--files` 指定文件上下文：
-   ```bash
-   # Gemini 4 Neon 独立出方案
-   bash ~/.claude/skills/triad-dev/scripts/agy-ask.sh "<工作目录>" "<用户原话 + 客观背景>"
-   # Gemini 4 Neon 审交互与文案
-   bash ~/.claude/skills/triad-dev/scripts/agy-ask.sh --copy --files "src/App.tsx" "<工作目录>" "<页面说明与当前文案>"
-   # Claude (claude-opus-5-5) 独立出设计或方案（当主会话非 Claude 时使用）
-   bash ~/.claude/skills/triad-dev/scripts/agy-ask.sh --frontend --files "src/App.tsx" "<工作目录>" "<设计需求>"
-   ```
-2. **Codex 调用（GPT-6.2 Astra / Sol）**：
-   ```bash
-   # 派后端模块（gpt-6.2-astra, xhigh, workspace-write）
-   bash ~/.claude/skills/triad-dev/scripts/codex-worker.sh "<工作目录>" "<派活单>"
-   # 同会话追加修改
-   bash ~/.claude/skills/triad-dev/scripts/codex-worker.sh --resume "<session_id>" "<工作目录>" "<追加指令>"
-   # 代码审查（gpt-6.2-sol, high；敏感资金/权限加 --deep 用 xhigh，read-only）
-   bash ~/.claude/skills/triad-dev/scripts/codex-worker.sh --review "<工作目录>" "<审查范围说明>"
-   ```
+If the host session is not Claude, call Claude for plans with `ask.sh --claude` and for design drafts with `ask.sh --frontend`.
 
-## 安全与工程约束
-- **先问清单**（仅以下动作需停下来请示）：删数据、停服、花钱（已有按量额度除外）、对外发消息/公开评论、改产品方向、新建或轮换密钥、修改权限、更换整体视觉主方向。清单之外直接推进。
-- **目录与规范**：未指定目录的新原创项目放 `D:\AI\projects\<项目名>`；代码/注释/Commit/PR 用英文，**不添加 AI 联合署名（sole author）**；汇报用简短中文。
+## Helper scripts
 
----
+The scripts live in `scripts/` next to this file. Below, `<skill-dir>` means the directory that contains this SKILL.md. Run `bash <skill-dir>/scripts/doctor.sh` once per machine. It checks python, git, the codex CLI and the relay configuration. `README.md` documents configuration (endpoints, keys, model names).
 
-## 阶段 1：主控摸底与双方案对比（等用户拍板）
+Rules for calling them:
+- **Pass long text on stdin with a quoted heredoc** (`<<'EOF'`). Never paste a plan or a dispatch sheet into a double-quoted argument: bash would run backticks and `$(...)` inside it.
+- **Run Codex calls in the background.** A worker run at high effort takes well over the Bash tool's 120 s default. `codex-worker.sh` prints the path of a `last_message` file; read the result there and keep the raw event log out of the conversation.
+- **`ask.sh` prints the answer on stdout.** A call can take several minutes, so give it a 600 s timeout or run it in the background and read its output when it finishes.
+- **Exit codes:** `0` ok, `1` request/model error, `2` usage or config error, `3` answer truncated. Never treat an empty or failed answer as "no objections".
 
-1. **主控摸底**：读代码、查数据、查线上状态，澄清边界，确定项目路径。
-2. **各出一份独立方案**（互不剧透，防止锚定）：
-   - 主控写一份方案（架构、模块划分、接口契约、数据流、风险与成本）；若当前会话模型不是 Claude，额外通过 `agy-ask.sh --claude` 让 `claude-opus-5-5` 出一份 Claude 方案。
-   - **同时**调用 `agy-ask.sh "<工作目录>" "<用户原话 + 客观项目背景>"` 让 `gemini-4-neon` 独立出一份方案（严禁把主控草稿传给 Gemini）。
-3. **逐条对比、合成一份**：
-   - 核实 Gemini 标为「推测」的内容与代码细节，去伪存真。
-   - 向用户呈现合并后的方案，必须标清三部分：
-     - **双方共识**
-     - **采纳了 Gemini 的点（及理由）**
-     - **未采纳的点（及理由）**；如有路线分歧，并列交给用户定夺。
-4. **停在这里等用户拍板**，未拍板前不写业务代码。
+```bash
+# Gemini: independent plan (default role)
+bash <skill-dir>/scripts/ask.sh "<workdir>" <<'EOF'
+<the user's words verbatim + objective facts>
+EOF
 
----
+# Gemini: interaction and copy review, with page files as context
+bash <skill-dir>/scripts/ask.sh --copy --files "src/App.tsx,src/pages/Login.tsx" "<workdir>" <<'EOF'
+Who uses this page: ... What they need to get done: ... Current copy: ...
+EOF
 
-## 阶段 2：出设计稿与 Gemini 审交互和文案
+# Claude via relay, only when the host is not Claude (--claude: plan, --frontend: design draft)
+bash <skill-dir>/scripts/ask.sh --frontend --files "src/App.tsx" "<workdir>" <<'EOF'
+<design brief>
+EOF
 
-*（纯后端/CLI 无界面任务可简述跳过，进入阶段 3。）*
+# Codex: backend chunk / follow-up in the same session / PR review
+bash <skill-dir>/scripts/codex-worker.sh "<workdir>" <<'EOF'
+<dispatch sheet>
+EOF
+bash <skill-dir>/scripts/codex-worker.sh --resume "<session_id>" "<workdir>" <<'EOF'
+<follow-up>
+EOF
+bash <skill-dir>/scripts/codex-worker.sh --review --base main "<workdir>" <<'EOF'
+<review focus, optional>
+EOF
+```
 
-1. **出设计稿**：由 Claude（当前主控或 `agy-ask.sh --frontend`，固定走 `claude-opus-5-5`）产出布局、视觉样式、动效与首版前端文案。
-2. **Gemini 审交互和文案**：
-   ```bash
-   bash ~/.claude/skills/triad-dev/scripts/agy-ask.sh --copy --files "<相关页面文件>" "<工作目录>" \
-     "这页给谁用：<用户>；要让人做成什么：<任务>；当前交互与文案如下：<内容>"
-   ```
-3. **取舍、改稿**：对照真实功能逐条核实 Gemini 建议，剔除瞎编或不准确承诺，落地优化稿。
+`--files` only accepts files inside the workdir and refuses secret-looking files (`.env`, keys, credential files). Do not override that with `--allow-sensitive` unless the user asks.
 
----
+## Ask first
 
-## 阶段 3：定接口派活 Codex 后端 + 读改动、自己跑测试
+Stop and ask the user before any of these. Proceed without asking on everything else.
+- Deleting data, stopping services, spending money beyond quota the user already pays for.
+- Sending anything outward: messages, public comments, creating a public repository or changing its visibility. Opening the PR in stage 4 is part of the flow and needs no extra ask.
+- Pushing or merging to the default branch, force-pushing or rewriting history, irreversible schema migrations, production deploys. The only exception is when release authorization exists (see stage 4).
+- Changing product direction or the overall visual direction.
+- Creating or rotating keys, changing permissions.
 
-1. **划分派活边界**：
-   - **主控自己写**：全部前端实现、与页面来回对接口的粘合逻辑、几十行内的小修改、修审查发现。
-   - **派给 Codex (`gpt-6.2-astra`)**：接口已定死、与前端解耦的成块后端/算法/数据处理/性能优化模块。
-2. **下发派活单**：写死工作目录、输入输出契约（Schema/路由/类型）、禁止触碰的文件范围、验收标准与测试命令。
-3. **读改动、自己跑测试**：
-   - Codex 返回后，主控必须逐条 `git diff` / `Read` 读懂改动。
-   - 由主控完成前端实现、安装依赖、前后端联调并亲自跑通测试与构建。
-   - 用 `Grep` 复查所有同类入口、深浅色/移动端样式、配置与文档，确保改全。
+Follow the user's own instructions (CLAUDE.md, memory) for project location, commit attribution and report language. When they say nothing, ask where a new project should go and report in the user's language.
 
 ---
 
-## 阶段 4：开合并请求以后，一路自动到上线
+## Stage 1: Survey, two independent plans, user decides
 
-1. **开合并请求 / 准备提交**（若无远端仓库则在本地分支对主分支 diff 执行同流程；提交与 PR 不带 AI 联合署名）。
-2. **Codex 审查（`gpt-6.2-sol`，最多 2 轮）**：
-   - 执行 `codex-worker.sh --review`（资金、登录鉴权、对外发消息加 `--deep`）。
-   - **两级过滤**：仅**阻断级（Blocker：算错数、丢数据、越权、发错外部消息、发布事故且能说出触发路径）**必须修；其余记为建议不阻断。
-   - **防复发**：凡被审查退回或用户纠正的问题，必须在同一轮修复中写成类型检查或守卫测试。
-   - **上限 2 轮**：第 2 轮复审后若仍有阻断项或判断分歧，停下来交由用户拍板。
-3. **自动检查**：跑通项目类型检查、单测、Lint 与构建。
-4. **合并、发布与核实线上**：
-   - 未命中“先问清单”且已获发布授权时，直接合并并执行发布/重启。
-   - 按真实用户路径实测页面/接口返回值与运行状态，确认无误后用简短中文向用户汇报：**做成了什么、用户能看到什么变化、核实结果**。
+1. **Survey.** Read code, data and live state; clarify boundaries; settle the project path.
+2. **Two independent plans.** Anchoring is the thing to avoid, in both directions.
+   - Start the Gemini call first, in the background. Its brief contains only the user's words verbatim and objective facts: stack, paths, existing interfaces, hard constraints. Leave out your own proposal, preferred libraries and draft text. Attach existing files with `--files` if useful, but never your own plan.
+   - Write your own plan (architecture, modules, interface contracts, data flow, risks, cost) and finish it **before** you open Gemini's answer.
+3. **Compare and merge.** Check every item Gemini marked `[unverified]` against the code. Present one merged plan in three parts:
+   - **Agreed by both**
+   - **Taken from Gemini**, with the reason for each
+   - **Not taken**, with the reason for each. Put real route disagreements side by side for the user to choose.
+4. **Stop and wait for the user's decision.** No feature code before that.
+
+## Stage 2: Design draft, Gemini reviews interaction and copy
+
+Skip this stage for work with no UI. Keep it for CLIs whose commands and error messages users read; the `--copy` role covers those too.
+
+1. **Draft.** Layout, visual style, motion and first-pass copy, written by Claude (the host, or `ask.sh --frontend`).
+2. **Copy review.** Send Gemini the relevant files and say who uses the page and what they need to get done.
+3. **Revise.** Check each suggestion against the real features. Drop invented features and promises you cannot keep, then apply the rest.
+4. If the draft sets a new overall visual direction, show it to the user and wait. That is on the ask-first list. Work inside an existing design system goes on without stopping.
+
+## Stage 3: Fix interfaces, dispatch the backend to Codex, read the diff and test
+
+1. **Split by file ownership**, not by the labels "frontend" and "backend". Full-stack frameworks mix both in one folder.
+   - Claude writes all frontend code, the glue code that talks to the interfaces, small changes of a few dozen lines, and review fixes.
+   - Codex gets backend, algorithm, data-processing or performance chunks whose interfaces are fixed and that are decoupled from the frontend.
+2. **Dispatch sheet.** It states the workdir, the input/output contract (schema, routes, types), the files Codex owns and the files it must not touch, the acceptance criteria and the test command. It also tells Codex what to do if the contract cannot be met: **stop and report the problem with a proposed change**, instead of bending the implementation or departing from the contract. A contract change that alters the approved plan goes back to the user.
+3. **Read the diff and test it yourself.**
+   - Before dispatching, commit your own work or note which files are already uncommitted, so your changes are not mixed with Codex's. `codex-worker.sh` prints `base_commit` before it runs. Afterwards, read `git status` (Codex may create untracked files) and `git diff <base_commit>` line by line, and confirm that no forbidden file changed.
+   - Build the frontend, install dependencies, wire the two halves together and run the tests and the build yourself.
+   - Grep for every sibling entry point, light/dark and mobile styles, config and docs, so nothing is left half-changed.
+   - If Codex's chunk fails acceptance, send at most 2 follow-ups with `--resume`. After that, fix it yourself or report.
+
+## Stage 4: After the PR is open, straight through to release
+
+Order: **open PR → Codex review (max 2 rounds) → automatic checks → merge → release → verify live.**
+
+1. **Open the PR** from a feature branch. Create the branch before coding starts. With no remote, run the same flow on a local branch against the default branch.
+2. **Codex review**, at most 2 rounds.
+   - `codex-worker.sh --review --base <default branch>`. Add `--deep` for money, login/auth and anything that sends outward messages.
+   - Only `[BLOCKER]` items must be fixed: wrong numbers, data loss, privilege escalation, wrong outward messages, release incidents, each with a concrete trigger path. `[SUGGESTION]` items are recorded and do not block. The review ends with `VERDICT: PASS` or `VERDICT: BLOCK`.
+   - **Prevent recurrence.** Every logic, data or contract blocker the review raises, and every testable mistake the user corrects, gets a type check or a guard test in the same fix.
+   - Round 2 reviews the whole diff again, fixes included. If you disagree with a blocker, say why in your report instead of silently skipping it.
+   - If round 2 still says `BLOCK`, or the disagreement stands, stop and let the user decide. Apply their decision and go on to step 3 without a third review round.
+3. **Automatic checks.** Type check, unit tests, lint and build all pass.
+4. **Merge, release, verify live.**
+   - Merge and release or restart without asking only if release authorization exists: the user said in this task that you may merge and release, or the project's own instructions define releasing as automatic. Otherwise stop after step 3 and ask. Release authorization covers only merging to the default branch and releasing or restarting. Everything else on the ask-first list still needs asking.
+   - Exercise the real user path on the live result: pages, API responses, process state. Then report briefly: what was built, what the user will see change, and how you verified it.
+
+---
+
+## When a model is unavailable
+
+- **`ask.sh` fails (exit 1/2).** Retry once, then run `doctor.sh`. If it still fails, continue with the remaining models. Say so plainly where Gemini's part would have been, for example: "Gemini unavailable: <error>; this plan has no second opinion." Never make up a second plan.
+- **`ask.sh` truncated (exit 3).** Raise `--max-tokens`, or save the partial answer to a temporary file inside the workdir, attach it with `--files` and ask for a continuation. Delete the temporary file afterwards so it is not committed.
+- **Codex missing or failing.** Write the backend yourself and review your own diff with extra care. Say in the report that no independent review happened.

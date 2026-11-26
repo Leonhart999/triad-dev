@@ -1,166 +1,146 @@
 #!/usr/bin/env bash
-# codex-worker: Controlled wrapper around `codex.exe exec` for triad-dev skill.
-# Disallows unrestricted bypass flags; defaults to workspace-write + GPT-6.2 Astra xhigh.
-#
-# Usage:
-#   codex-worker <workdir> "<task>"
-#   codex-worker --resume <session_id> <workdir> "<followup>"
-#   codex-worker --review <workdir> "<target_or_instruction>"   # uses gpt-6.2-sol (high)
-#   codex-worker --review --deep <workdir> "<target>"           # uses gpt-6.2-sol (xhigh)
-
 set -euo pipefail
+script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$script_dir/lib.sh"
 
-MODEL="gpt-6.2-astra"
-EFFORT="xhigh"
-SANDBOX="workspace-write"
-RESUME_ID=""
-MODE="worker"
-OUT_FILE=""
-
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --resume)
-      RESUME_ID="${2:?missing session_id}"
-      shift 2
-      ;;
-    --review)
-      MODE="review"
-      MODEL="gpt-6.2-sol"
-      EFFORT="high"
-      SANDBOX="read-only"
-      shift
-      ;;
-    --deep)
-      EFFORT="xhigh"
-      shift
-      ;;
-    --model)
-      MODEL="${2:?missing model}"
-      shift 2
-      ;;
-    --effort)
-      EFFORT="${2:?missing effort}"
-      shift 2
-      ;;
-    -o|--output-last-message)
-      OUT_FILE="${2:?missing output file}"
-      shift 2
-      ;;
-    -h|--help)
-      sed -n '2,10p' "$0"
-      exit 0
-      ;;
-    *)
-      break
-      ;;
-  esac
-done
-
-WORKDIR="${1:?Usage: codex-worker [--resume <id> | --review] <workdir> <task>}"
-shift || true
-TASK="${*:-}"
-if [ -z "$TASK" ] && [ ! -t 0 ]; then
-  TASK="$(cat)"
-fi
-if [ -z "$TASK" ]; then
-  echo "Error: missing task prompt" >&2
-  exit 2
-fi
-
-resolve_codex_bin() {
-  local found=""
-  found="$(command -v codex 2>/dev/null || true)"
-  if [ -n "$found" ] && [ -x "$found" ]; then
-    echo "$found"
-    return 0
-  fi
-
-  # Resolve via WindowsApps execution aliases (no directory listing on WindowsApps needed)
-  local alias_exe target pkg_dir
-  for alias_exe in \
-    "${LOCALAPPDATA:-}/Microsoft/WindowsApps/chatgpt-desktop.exe" \
-    "${LOCALAPPDATA:-}/Microsoft/WindowsApps/codex-core-command-runner.exe" \
-    "${LOCALAPPDATA:-}/Microsoft/WindowsApps/OpenAI.Codex_2p2nqsd0c76g0/chatgpt-desktop.exe"; do
-    if [ -L "$alias_exe" ] || [ -e "$alias_exe" ]; then
-      target="$(readlink -f "$alias_exe" 2>/dev/null || readlink "$alias_exe" 2>/dev/null || true)"
-      target="${target//$'\r'/}"
-      if [ -n "$target" ]; then
-        pkg_dir="${target%%/app/*}"
-        if [ -x "${pkg_dir}/app/resources/codex.exe" ]; then
-          echo "${pkg_dir}/app/resources/codex.exe"
-          return 0
-        fi
-      fi
-    fi
-  done
-
-  # Fallback: query AppxPackage install location via PowerShell (handles version upgrades)
-  if command -v powershell.exe >/dev/null 2>&1; then
-    local win_loc unix_loc
-    win_loc="$(powershell.exe -NoProfile -Command "(Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation" 2>/dev/null | tr -d '\r' || true)"
-    if [ -n "$win_loc" ]; then
-      unix_loc="$(cygpath -u "$win_loc" 2>/dev/null || true)"
-      if [ -n "$unix_loc" ] && [ -x "${unix_loc}/app/resources/codex.exe" ]; then
-        echo "${unix_loc}/app/resources/codex.exe"
-        return 0
-      fi
-    fi
-  fi
-
-  # Last resort: glob in case WindowsApps directory is readable
-  shopt -s nullglob
-  local candidates=(/c/Program\ Files/WindowsApps/OpenAI.Codex_*/app/resources/codex.exe)
-  shopt -u nullglob
-  if [ ${#candidates[@]} -gt 0 ]; then
-    local last="${candidates[${#candidates[@]}-1]}"
-    if [ -x "$last" ]; then
-      echo "$last"
-      return 0
-    fi
-  fi
-
-  return 1
+usage() {
+  cat <<'USAGE'
+Usage: codex-worker.sh [opts] <workdir> [task]
+       codex-worker.sh --resume <session_id> [opts] <workdir> [task]
+       codex-worker.sh --review [--base B | --commit SHA | --uncommitted] [--deep] [opts] <workdir> [instructions]
+Options: --model M  --effort E  --log-dir DIR  -o FILE  --allow-non-git  --dry-run
+USAGE
 }
 
-CODEX_BIN="$(resolve_codex_bin || true)"
+review=false
+deep=false
+dry_run=false
+allow_non_git=false
+scope=''
+resume=''
+model=''
+effort=''
+output=''
+log_dir=''
+scope_args=()
+while (($#)); do
+  case $1 in
+    --resume) triad_require_value "$@"; resume=$2; shift ;;
+    --review) review=true ;;
+    --deep) deep=true ;;
+    --base|--commit|--uncommitted)
+      [[ -z $scope ]] || triad_error 'choose only one of --base, --commit, or --uncommitted'
+      scope=$1; scope_args=("$scope")
+      if [[ $scope != --uncommitted ]]; then
+        triad_require_value "$@"; scope_args+=("$2"); shift
+      fi ;;
+    --model) triad_require_value "$@"; model=$2; shift ;;
+    --effort) triad_require_value "$@"; effort=$2; shift ;;
+    --log-dir) triad_require_value "$@"; log_dir=$2; shift ;;
+    -o|--output-last-message) triad_require_value "$@"; output=$2; shift ;;
+    --allow-non-git) allow_non_git=true ;;
+    --dry-run) dry_run=true ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) triad_error "unknown option: $1" ;;
+    *) break ;;
+  esac
+  shift
+done
+if $review && [[ -n $resume ]]; then triad_error '--resume conflicts with --review'; fi
+if $deep && ! $review; then triad_error '--deep requires --review'; fi
+if [[ -n $scope ]] && ! $review; then triad_error 'review scope requires --review'; fi
+(($#)) || triad_error 'missing workdir'
+(($# <= 2)) || triad_error 'pass the task as one quoted argument or via stdin'
+[[ -d $1 ]] || triad_error "workdir does not exist or is not a directory: $1"
 
-if [ -z "$CODEX_BIN" ]; then
-  echo "Error: codex.exe not found" >&2
-  exit 1
+# Interpret caller-supplied paths before changing directory for Codex.
+codex=$(triad_find_codex)
+log_dir=${log_dir:-${TRIAD_LOG_DIR:-${TMPDIR:-/tmp}/triad-dev}}
+case $log_dir in /*|[a-zA-Z]:[\\/]*) ;; *) log_dir=$PWD/$log_dir ;; esac
+case $output in ''|/*|[a-zA-Z]:[\\/]*) ;; *) output=$PWD/$output ;; esac
+cd -- "$1"
+shift
+task=''
+if (($#)); then
+  task=$1
+elif [[ ! -t 0 ]]; then
+  # Reading to EOF preserves trailing newlines in a multiline task.
+  IFS= read -r -d '' task || :
+fi
+if ! $review && [[ -z $task ]]; then triad_error 'missing task prompt'; fi
+
+dirty=no
+base_commit=none
+if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+  base_commit=$(git rev-parse --verify HEAD 2>/dev/null || echo none)
+  status=$(git status --porcelain)
+  if [[ -n $status ]]; then dirty=yes; fi
+elif ! $allow_non_git; then
+  triad_error 'workdir must be inside a git work tree (or pass --allow-non-git)'
 fi
 
-EXTRA_ARGS=()
-if [ -n "$OUT_FILE" ]; then
-  EXTRA_ARGS+=(-o "$OUT_FILE")
+if $review; then
+  mode=review
+  model=${model:-${TRIAD_CODEX_REVIEW_MODEL:-gpt-6.2-sol}}
+  if $deep; then effort=${effort:-${TRIAD_CODEX_REVIEW_DEEP_EFFORT:-xhigh}}; fi
+  effort=${effort:-high}
+  if [[ -z $scope ]]; then
+    if branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); then
+      branch=${branch#origin/}
+    elif git show-ref --verify --quiet refs/heads/main; then
+      branch=main
+    else
+      branch=master
+    fi
+    triad_require_value --base "$branch"
+    scope_args=(--base "$branch")
+  fi
+  if [[ $scope != --uncommitted && $dirty == yes ]]; then
+    echo 'Uncommitted changes may not be covered. Use --uncommitted to review them.' >&2
+  fi
+  review_prompt='Give a strict but pragmatic review. Report only issues with a concrete trigger path.
+[BLOCKER] covers wrong numbers, data loss, privilege escalation, wrong external messages, or a release incident. Give the exact triggering input or state for each blocker.
+[SUGGESTION] covers non-blocking improvements. Suggestions never block release.
+End with exactly one verdict line: VERDICT: PASS if there are no blockers, or VERDICT: BLOCK if there are blockers.'
+  task=$review_prompt${task:+$'\n\nAdditional instructions:\n'$task}
+  args=(exec review "${scope_args[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'sandbox_mode="read-only"')
+else
+  model=${model:-${TRIAD_CODEX_WORKER_MODEL:-gpt-6.2-astra}}
+  effort=${effort:-${TRIAD_CODEX_WORKER_EFFORT:-xhigh}}
+  if [[ -n $resume ]]; then
+    mode=resume
+    args=(exec resume "$resume" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'sandbox_mode="workspace-write"')
+  else
+    mode=worker
+    args=(exec -C "$(triad_native_path "$PWD")" -m "$model" -c "model_reasoning_effort=\"$effort\"" -s workspace-write)
+  fi
+fi
+# Environment defaults must obey the same argument boundary as explicit options.
+triad_require_value --model "$model"
+if $allow_non_git; then args+=(--skip-git-repo-check); fi
+stem=$log_dir/codex-$mode-$(date +%Y%m%d-%H%M%S)-$$
+log=$stem.jsonl
+output=${output:-$stem-last.md}
+args+=(--json -o "$(triad_native_path "$output")" -)
+if $dry_run; then
+  printf '%s\n' "$codex" "${args[@]}"
+  printf 'prompt_length: %d\n' "${#task}"
+  exit 0
 fi
 
-if [ "$MODE" = "review" ]; then
-  REVIEW_PROMPT=$'请对当前工作区改动执行严格但务实的代码审查，只报告有真实复现路径的问题。\n输出按两级分类：\n1. [阻断级 Blocker]：会导致算错数/丢数据/越权/发错外部消息/发布事故，且能写清具体触发输入或状态路径的问题。\n2. [建议级 Suggestion]：边界情况、代码结构或可维护性建议（不阻断上线）。\n如果无阻断级问题，请明确写出：VERDICT: PASS。\n\n审查范围与补充要求：\n'"${TASK}"
-
-  exec "$CODEX_BIN" exec \
-    -C "$WORKDIR" \
-    -m "$MODEL" \
-    -c "model_reasoning_effort=\"${EFFORT}\"" \
-    -s read-only \
-    --skip-git-repo-check \
-    "${EXTRA_ARGS[@]}" \
-    "$REVIEW_PROMPT"
-fi
-
-if [ -n "$RESUME_ID" ]; then
-  exec "$CODEX_BIN" exec resume \
-    "$RESUME_ID" \
-    -m "$MODEL" \
-    -c "model_reasoning_effort=\"${EFFORT}\"" \
-    "${EXTRA_ARGS[@]}" \
-    "$TASK"
-fi
-
-exec "$CODEX_BIN" exec \
-  -C "$WORKDIR" \
-  -m "$MODEL" \
-  -c "model_reasoning_effort=\"${EFFORT}\"" \
-  -s "$SANDBOX" \
-  --skip-git-repo-check \
-  "${EXTRA_ARGS[@]}" \
-  "$TASK"
+umask 077
+mkdir -p -- "$log_dir" "$(dirname -- "$output")"
+# An unsuccessful run must never report an old answer from an explicit -o path.
+: > "$output"
+if ! $review; then printf 'base_commit: %s\ndirty: %s\n' "$base_commit" "$dirty"; fi
+set +e
+printf '%s' "$task" | "$codex" "${args[@]}" > "$log"
+code=${PIPESTATUS[1]}
+set -e
+session_id=$(grep -m 1 -E '"type"[[:space:]]*:[[:space:]]*"thread\.started"' "$log" |
+  sed -nE 's/.*"thread_id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' || :)
+printf 'session_id: %s\nlog: %s\nlast_message: %s\nexit_code: %s\n----- last message -----\n' \
+  "${session_id:-unknown}" "$(triad_native_path "$log")" "$(triad_native_path "$output")" "$code"
+if [[ -f $output ]]; then cat -- "$output"; fi
+exit "$code"
