@@ -50,7 +50,7 @@ for provider in claude gemini; do
     continue
   fi
   if $ping; then
-    if detail=$(triad_python "$interpreter" -I "$relay" --provider "$provider" --max-tokens 2048 'Reply with OK' 2>&1); then
+    if detail=$(triad_python "$interpreter" -I "$relay" --provider "$provider" --role custom --max-tokens 2048 'Reply with OK' 2>&1); then
       report ok "ping $provider"
     else
       report FAIL "ping $provider: $detail"
